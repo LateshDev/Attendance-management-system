@@ -34,7 +34,12 @@ def create_app(config_name='default'):
     # Health Check Endpoint
     @app.route('/health')
     def health():
-        return jsonify({"status": "ok", "version": "v1.0.2-migrated"}), 200
+        try:
+            from app.models import Student
+            s_count = Student.query.count()
+        except Exception:
+            s_count = -1
+        return jsonify({"status": "ok", "version": "v1.0.3-features", "students_count": s_count}), 200
 
     # Mobile App Install Landing Page
     @app.route('/install')
@@ -97,8 +102,8 @@ def create_app(config_name='default'):
             from app.models import auto_migrate_schema
             auto_migrate_schema()
             db.create_all()
-            from app.models import User, Batch
-            if not User.query.filter_by(email='admin@example.com').first() or not Batch.query.filter_by(batch_code='BTECH-CSE-3C').first():
+            from app.models import User, Batch, Student
+            if not User.query.filter_by(email='admin@example.com').first() or not Batch.query.filter_by(batch_code='BTECH-CSE-3C').first() or Student.query.count() == 0:
                 import seed
                 seed.seed()
             from app.models import sync_all_student_accounts
