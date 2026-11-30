@@ -6,12 +6,70 @@ from sqlalchemy import or_
 
 from app.models import (
     db, Batch, Student, Subject, BatchStudent, BatchSubject,
-    AttendanceSession, AttendanceRecord, LeaveRequest, User
+    AttendanceSession, AttendanceRecord, LeaveRequest, User,
+    AttendanceUnlock, Timetable
 )
 from app.utils.decorators import teacher_or_admin_required, check_batch_access
 from app.utils.audit import log_action
 
 attendance_bp = Blueprint('attendance', __name__)
+
+
+def check_teacher_marking_window(batch_id, subject_id, session_date, user):
+    """
+    Check if a teacher is allowed to mark/re-edit attendance for batch, subject, date.
+    Admin & HOD always have unrestricted master access.
+    """
+    if user.is_admin or user.is_hod:
+        return True, "Authorized (Administrator / HOD)"
+
+    # 1. Check if unlocked by Admin/HOD
+    if AttendanceUnlock.is_slot_unlocked(batch_id, subject_id, session_date):
+        return True, "Session unlocked by Administrator"
+
+    # 2. Subject Assignment Check: Is teacher assigned to this subject?
+    is_assigned = (
+        BatchSubject.query.filter_by(batch_id=batch_id, subject_id=subject_id, teacher_id=user.id).first() is not None
+        or Timetable.query.filter_by(batch_id=batch_id, subject_id=subject_id, teacher_id=user.id).first() is not None
+    )
+    if not is_assigned:
+        return False, "Access Denied: You are not authorized to mark attendance for this subject."
+
+    # 3. Date check: Must be today's date
+    today = date.today()
+    if session_date != today:
+        if session_date < today:
+            return False, f"Attendance window for {session_date.strftime('%d-%m-%Y')} has closed. Only Admin or HOD can unlock past attendance."
+        else:
+            return False, "Attendance cannot be marked for future dates."
+
+    # 4. Timetable time slot check
+    today_day = datetime.now().strftime('%A')
+    slots = Timetable.query.filter_by(
+        batch_id=batch_id,
+        subject_id=subject_id,
+        teacher_id=user.id,
+        day_of_week=today_day
+    ).all()
+
+    if not slots:
+        any_slot = Timetable.query.filter_by(batch_id=batch_id, subject_id=subject_id, day_of_week=today_day).first()
+        if any_slot:
+            teacher_name = any_slot.teacher.full_name if any_slot.teacher else 'another faculty'
+            return False, f"According to today's timetable, this lecture is scheduled for {teacher_name}."
+        return False, f"According to the official timetable, you do not have a scheduled lecture for this subject on {today_day}."
+
+    now_time = datetime.now().time()
+    for s in slots:
+        if s.start_time <= now_time <= s.end_time:
+            return True, "Active Lecture Slot"
+
+    slot_strs = [f"{s.start_time.strftime('%I:%M %p')} - {s.end_time.strftime('%I:%M %p')}" for s in slots]
+    earliest = min(s.start_time for s in slots)
+    if now_time < earliest:
+        return False, f"Lecture has not started yet. You can mark/edit attendance during your scheduled lecture hour ({', '.join(slot_strs)})."
+    else:
+        return False, f"Lecture time window ({', '.join(slot_strs)}) has elapsed and is locked. Please request HOD or Admin to unlock this session."
 
 
 # ==========================================
@@ -33,23 +91,48 @@ def mark():
         selected_date_str = today_str
 
     # Restrict batches for teachers
-    if current_user.is_teacher:
-        batches = Batch.query.filter_by(teacher_id=current_user.id, status='Active').order_by(Batch.batch_name).all()
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        teacher_bids = {b.id for b in Batch.query.filter_by(teacher_id=current_user.id, status='Active').all()}
+        bs_bids = {bs.batch_id for bs in BatchSubject.query.filter_by(teacher_id=current_user.id).all()}
+        tt_bids = {t.batch_id for t in Timetable.query.filter_by(teacher_id=current_user.id).all()}
+        all_teacher_batch_ids = teacher_bids | bs_bids | tt_bids
+        batches = Batch.query.filter(Batch.id.in_(all_teacher_batch_ids), Batch.status == 'Active').order_by(Batch.batch_name).all()
     else:
         batches = Batch.query.filter_by(status='Active').order_by(Batch.batch_name).all()
 
-    # Subjects list
-    subjects = Subject.query.filter_by(status='Active').order_by(Subject.subject_name).all()
+    # Restrict subjects for teachers
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        bs_subjs = {bs.subject_id for bs in BatchSubject.query.filter_by(teacher_id=current_user.id).all()}
+        tt_subjs = {t.subject_id for t in Timetable.query.filter_by(teacher_id=current_user.id).all() if t.subject_id}
+        allowed_subj_ids = bs_subjs | tt_subjs
+        if selected_batch_id:
+            batch_bs_subjs = {bs.subject_id for bs in BatchSubject.query.filter_by(batch_id=selected_batch_id, teacher_id=current_user.id).all()}
+            batch_tt_subjs = {t.subject_id for t in Timetable.query.filter_by(batch_id=selected_batch_id, teacher_id=current_user.id).all() if t.subject_id}
+            if batch_bs_subjs or batch_tt_subjs:
+                allowed_subj_ids = batch_bs_subjs | batch_tt_subjs
+        subjects = Subject.query.filter(Subject.id.in_(allowed_subj_ids), Subject.status == 'Active').order_by(Subject.subject_name).all()
+    else:
+        subjects = Subject.query.filter_by(status='Active').order_by(Subject.subject_name).all()
 
     selected_batch = None
     existing_session = None
     students_data = []
+    is_marking_allowed = True
+    lock_reason = ""
+    is_unlocked = False
+
+    if selected_batch_id and selected_subject_id:
+        is_unlocked = AttendanceUnlock.is_slot_unlocked(selected_batch_id, selected_subject_id, session_date)
 
     if selected_batch_id:
         selected_batch = Batch.query.get(selected_batch_id)
         if selected_batch and not check_batch_access(selected_batch, current_user):
             flash('You do not have authorization to mark attendance for this batch.', 'danger')
             abort(403)
+
+        # Check teacher marking time & subject window
+        if selected_subject_id and current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+            is_marking_allowed, lock_reason = check_teacher_marking_window(selected_batch_id, selected_subject_id, session_date, current_user)
 
         # Check if attendance is already marked for this batch + date + subject
         if selected_subject_id:
@@ -76,6 +159,13 @@ def mark():
         if not selected_batch_id or not selected_subject_id or not selected_date_str:
             flash('Please select Batch, Subject, and Date to mark attendance.', 'warning')
             return redirect(url_for('attendance.mark', batch_id=selected_batch_id, subject_id=selected_subject_id, session_date=selected_date_str))
+
+        # Enforce teacher time slot and subject lock
+        if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+            allowed, reason = check_teacher_marking_window(selected_batch_id, selected_subject_id, session_date, current_user)
+            if not allowed:
+                flash(f"Submission Blocked: {reason}", 'danger')
+                return redirect(url_for('attendance.mark', batch_id=selected_batch_id, subject_id=selected_subject_id, session_date=selected_date_str))
 
         # Check duplicate
         if existing_session:
@@ -146,7 +236,10 @@ def mark():
         selected_batch=selected_batch,
         existing_session=existing_session,
         students_data=students_data,
-        today_str=today_str
+        today_str=today_str,
+        is_marking_allowed=is_marking_allowed,
+        lock_reason=lock_reason,
+        is_unlocked=is_unlocked
     )
 
 
@@ -165,7 +258,9 @@ def view_session(session_id):
     records = AttendanceRecord.query.filter_by(session_id=session_obj.id)\
         .join(Student).order_by(Student.roll_number).all()
 
-    return render_template('attendance/view_session.html', session=session_obj, records=records)
+    is_unlocked = AttendanceUnlock.is_slot_unlocked(session_obj.batch_id, session_obj.subject_id, session_obj.session_date)
+
+    return render_template('attendance/view_session.html', session=session_obj, records=records, is_unlocked=is_unlocked)
 
 
 # ==========================================
@@ -179,6 +274,13 @@ def edit_session(session_id):
     if not check_batch_access(session_obj.batch, current_user):
         flash('You are not authorized to edit this session.', 'danger')
         abort(403)
+
+    # Restrict teacher re-editing to their lecture time slot unless unlocked by Admin/HOD
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        allowed, reason = check_teacher_marking_window(session_obj.batch_id, session_obj.subject_id, session_obj.session_date, current_user)
+        if not allowed:
+            flash(f"Editing Locked: {reason}", 'danger')
+            return redirect(url_for('attendance.view_session', session_id=session_obj.id))
 
     records = AttendanceRecord.query.filter_by(session_id=session_obj.id)\
         .join(Student).order_by(Student.roll_number).all()
@@ -213,6 +315,65 @@ def edit_session(session_id):
         return redirect(url_for('attendance.view_session', session_id=session_obj.id))
 
     return render_template('attendance/edit_session.html', session=session_obj, records=records)
+
+
+# ==========================================
+# 3.1 TOGGLE ATTENDANCE UNLOCK (HOD / ADMIN)
+# ==========================================
+
+@attendance_bp.route('/toggle-unlock', methods=['POST'])
+@teacher_or_admin_required
+def toggle_unlock():
+    if not (current_user.is_admin or current_user.is_hod):
+        flash('Unauthorized: Only Admin or HOD can unlock attendance sessions for teachers.', 'danger')
+        abort(403)
+
+    batch_id = request.form.get('batch_id', type=int)
+    subject_id = request.form.get('subject_id', type=int)
+    session_date_str = request.form.get('session_date', '').strip()
+    action = request.form.get('action', 'unlock')
+
+    if not batch_id or not subject_id or not session_date_str:
+        flash('Missing parameters to unlock attendance.', 'warning')
+        return redirect(request.referrer or url_for('attendance.mark'))
+
+    try:
+        session_date = datetime.strptime(session_date_str, '%Y-%m-%d').date()
+    except ValueError:
+        flash('Invalid session date.', 'danger')
+        return redirect(request.referrer or url_for('attendance.mark'))
+
+    from app.models import AttendanceUnlock
+    existing = AttendanceUnlock.query.filter_by(
+        batch_id=batch_id,
+        subject_id=subject_id,
+        session_date=session_date
+    ).first()
+
+    if action == 'unlock':
+        if not existing:
+            unlock_item = AttendanceUnlock(
+                batch_id=batch_id,
+                subject_id=subject_id,
+                session_date=session_date,
+                unlocked_by_id=current_user.id,
+                is_active=True
+            )
+            db.session.add(unlock_item)
+        else:
+            existing.is_active = True
+            existing.unlocked_by_id = current_user.id
+        db.session.commit()
+        log_action('UNLOCK_ATTENDANCE', 'ATTENDANCE', None, None, f"Unlocked attendance for Batch {batch_id}, Subject {subject_id} on {session_date_str}")
+        flash('Attendance session unlocked successfully! The teacher can now mark or re-edit attendance.', 'success')
+    else:
+        if existing:
+            existing.is_active = False
+            db.session.commit()
+            log_action('LOCK_ATTENDANCE', 'ATTENDANCE', None, None, f"Locked attendance for Batch {batch_id}, Subject {subject_id} on {session_date_str}")
+            flash('Attendance session locked for the teacher.', 'info')
+
+    return redirect(request.referrer or url_for('attendance.mark', batch_id=batch_id, subject_id=subject_id, session_date=session_date_str))
 
 
 # ==========================================

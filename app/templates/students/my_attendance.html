@@ -311,7 +311,8 @@
                             <th>Batch</th>
                             <th>Subject</th>
                             <th>Attendance Status</th>
-                            <th class="pe-4">Topic / Teacher Remarks</th>
+                            <th>Topic / Teacher Remarks</th>
+                            <th class="text-end pe-4">Dispute / Correction</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -345,13 +346,73 @@
                                     </span>
                                 {% endif %}
                             </td>
-                            <td class="pe-4 text-muted small">
+                            <td class="text-muted small">
                                 {{ r.session.remarks or '-' }}
+                            </td>
+                            <td class="text-end pe-4">
+                                {% set req = student_corrections.get(r.id) %}
+                                {% if req %}
+                                    {% if req.hod_status == 'Approved' %}
+                                        <span class="badge bg-success text-white"><i class="bi bi-check2-all me-1"></i>Approved</span>
+                                    {% elif req.teacher_status == 'Pending' %}
+                                        <span class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>Teacher Review</span>
+                                    {% elif req.teacher_status == 'Verified' and req.hod_status == 'Pending' %}
+                                        <span class="badge bg-info text-dark"><i class="bi bi-shield-check me-1"></i>HOD Review</span>
+                                    {% else %}
+                                        <span class="badge bg-danger text-white"><i class="bi bi-x-circle me-1"></i>Rejected</span>
+                                    {% endif %}
+                                {% elif r.status == 'Absent' %}
+                                    <button type="button" class="btn btn-sm btn-outline-warning fw-semibold px-2 py-1" data-bs-toggle="modal" data-bs-target="#disputeModal{{ r.id }}">
+                                        <i class="bi bi-exclamation-circle me-1"></i>Dispute
+                                    </button>
+
+                                    <!-- Dispute Modal -->
+                                    <div class="modal fade" id="disputeModal{{ r.id }}" tabindex="-1" aria-hidden="true">
+                                        <div class="modal-dialog modal-dialog-centered">
+                                            <div class="modal-content">
+                                                <div class="modal-header bg-light">
+                                                    <h5 class="modal-title fw-bold text-dark fs-6">
+                                                        <i class="bi bi-pencil-square text-warning me-2"></i>Request Attendance Correction
+                                                    </h5>
+                                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                                                </div>
+                                                <form method="POST" action="{{ url_for('timetable.request_correction') }}">
+                                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                    <input type="hidden" name="record_id" value="{{ r.id }}">
+                                                    <input type="hidden" name="new_status" value="Present">
+                                                    <div class="modal-body text-start">
+                                                        <div class="alert alert-info py-2 px-3 small mb-3">
+                                                            <i class="bi bi-info-circle me-1"></i>
+                                                            Submit a request to your teacher if you were present in class during this lecture.
+                                                        </div>
+                                                        <div class="p-3 bg-light rounded-3 mb-3 small">
+                                                            <div class="mb-1"><strong>Lecture Date:</strong> {{ r.session.session_date.strftime('%d-%m-%Y (%A)') }}</div>
+                                                            <div class="mb-1"><strong>Subject:</strong> {{ r.session.subject.subject_name }} ({{ r.session.subject.subject_code }})</div>
+                                                            <div><strong>Subject Faculty:</strong> {{ r.session.marked_by.full_name }}</div>
+                                                        </div>
+                                                        <div class="mb-2">
+                                                            <label class="form-label fw-bold small text-dark">Reason / Clarification *</label>
+                                                            <textarea name="reason" class="form-control" rows="3" placeholder="e.g. Sir/Ma'am, I was present in the lecture, please verify and mark Present." required></textarea>
+                                                        </div>
+                                                    </div>
+                                                    <div class="modal-footer py-2">
+                                                        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                                        <button type="submit" class="btn btn-sm btn-warning fw-semibold">
+                                                            <i class="bi bi-send-fill me-1"></i> Submit to Teacher
+                                                        </button>
+                                                    </div>
+                                                </form>
+                                            </div>
+                                        </div>
+                                    </div>
+                                {% else %}
+                                    <span class="text-muted small">—</span>
+                                {% endif %}
                             </td>
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="6" class="text-center py-4 text-muted">
+                            <td colspan="7" class="text-center py-4 text-muted">
                                 <i class="bi bi-calendar-x fs-3 d-block mb-2"></i>
                                 No attendance records match the selected filters.
                             </td>

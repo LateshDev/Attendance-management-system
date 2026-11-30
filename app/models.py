@@ -445,6 +445,36 @@ class LeaveRequest(db.Model):
         return f"<LeaveRequest Student:{self.student_id} Status:{self.status}>"
 
 
+class AttendanceUnlock(db.Model):
+    __tablename__ = 'attendance_unlocks'
+
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(db.Integer, db.ForeignKey('batches.id', ondelete='CASCADE'), nullable=False, index=True)
+    subject_id = db.Column(db.Integer, db.ForeignKey('subjects.id', ondelete='CASCADE'), nullable=False, index=True)
+    session_date = db.Column(db.Date, nullable=False, index=True)
+    unlocked_by_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    reason = db.Column(db.String(255), nullable=True)
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    batch = db.relationship('Batch')
+    subject = db.relationship('Subject')
+    unlocked_by = db.relationship('User', foreign_keys=[unlocked_by_id])
+
+    @classmethod
+    def is_slot_unlocked(cls, batch_id, subject_id, target_date):
+        item = cls.query.filter_by(
+            batch_id=batch_id,
+            subject_id=subject_id,
+            session_date=target_date,
+            is_active=True
+        ).first()
+        return item is not None
+
+    def __repr__(self):
+        return f"<AttendanceUnlock Batch:{self.batch_id} Subj:{self.subject_id} Date:{self.session_date}>"
+
+
 class AuditLog(db.Model):
     __tablename__ = 'audit_logs'
 
@@ -613,6 +643,21 @@ def auto_migrate_schema():
             ("leave_requests.review_notes", "ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS review_notes VARCHAR(255);"),
             ("attendance_sessions.remarks", "ALTER TABLE attendance_sessions ADD COLUMN IF NOT EXISTS remarks VARCHAR(255);"),
             ("attendance_records.remarks", "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS remarks VARCHAR(255);"),
+            ("attendance_unlocks.table", """
+                CREATE TABLE IF NOT EXISTS attendance_unlocks (
+                    id SERIAL PRIMARY KEY,
+                    batch_id INTEGER NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+                    subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+                    session_date DATE NOT NULL,
+                    unlocked_by_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    reason VARCHAR(255),
+                    is_active BOOLEAN DEFAULT TRUE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS ix_attendance_unlocks_batch ON attendance_unlocks (batch_id);
+                CREATE INDEX IF NOT EXISTS ix_attendance_unlocks_subj ON attendance_unlocks (subject_id);
+                CREATE INDEX IF NOT EXISTS ix_attendance_unlocks_date ON attendance_unlocks (session_date);
+            """),
         ]
 
         for desc, stmt in pg_statements:
@@ -625,6 +670,23 @@ def auto_migrate_schema():
 
     else:
         # SQLite or other SQL databases
+        try:
+            with db.engine.begin() as conn:
+                conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS attendance_unlocks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        batch_id INTEGER NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+                        subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+                        session_date DATE NOT NULL,
+                        unlocked_by_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        reason VARCHAR(255),
+                        is_active BOOLEAN DEFAULT 1,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    );
+                """))
+        except Exception as unlock_err:
+            print("Auto-migration notice for attendance_unlocks (SQLite):", unlock_err)
+
         sqlite_columns = [
             ("users", "initials", "VARCHAR(10)"),
             ("students", "user_id", "INTEGER"),

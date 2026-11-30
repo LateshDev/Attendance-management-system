@@ -92,8 +92,14 @@
                             {% if u.id != current_user.id %}
                             <form method="POST" action="{{ url_for('auth.toggle_user_status', user_id=u.id) }}" class="d-inline" onsubmit="return confirm('Are you sure you want to change this user status?');">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-                                <button type="submit" class="btn {% if u.is_active %}btn-outline-danger{% else %}btn-outline-success{% endif %}" title="Toggle Active">
+                                <button type="submit" class="btn {% if u.is_active %}btn-outline-warning{% else %}btn-outline-success{% endif %}" title="Toggle Active">
                                     <i class="bi {% if u.is_active %}bi-person-x{% else %}bi-person-check{% endif %}"></i>
+                                </button>
+                            </form>
+                            <form method="POST" action="{{ url_for('auth.delete_user', user_id=u.id) }}" class="d-inline" onsubmit="return confirm('WARNING: Are you sure you want to permanently delete user \'{{ u.full_name }}\'? This cannot be undone.');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                <button type="submit" class="btn btn-outline-danger" title="Permanently Delete User">
+                                    <i class="bi bi-trash3"></i>
                                 </button>
                             </form>
                             {% endif %}

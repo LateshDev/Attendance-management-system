@@ -90,6 +90,12 @@
                         <a href="{{ url_for('batches.edit', batch_id=b.id) }}" class="btn btn-outline-secondary" title="Edit">
                             <i class="bi bi-pencil"></i>
                         </a>
+                        <form method="POST" action="{{ url_for('batches.delete', batch_id=b.id) }}" class="d-inline" onsubmit="return confirm('WARNING: Permanently delete batch \'{{ b.batch_name }}\'?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-outline-danger btn-sm" title="Permanently Delete Batch">
+                                <i class="bi bi-trash3"></i>
+                            </button>
+                        </form>
                         {% endif %}
                     </div>
                 </div>

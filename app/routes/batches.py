@@ -234,3 +234,34 @@ def remove_subject(batch_id, subject_id):
     log_action('REMOVE_SUBJECT', 'BATCH_SUBJECT', batch.id, None, f"Removed subject {subject_id} from batch {batch.batch_code}")
     flash('Subject removed from batch.', 'info')
     return redirect(url_for('batches.view', batch_id=batch.id))
+
+
+@batches_bp.route('/<int:batch_id>/delete', methods=['POST'])
+@admin_required
+def delete(batch_id):
+    batch = Batch.query.get_or_404(batch_id)
+    batch_name = batch.batch_name
+    batch_code = batch.batch_code
+
+    from app.models import TimetableVersion, Timetable, AttendanceRecord, AttendanceSession, BatchSubject, BatchStudent, LeaveRequest
+
+    # Clean up associated timetable slots and versions
+    Timetable.query.filter_by(batch_id=batch.id).delete()
+    TimetableVersion.query.filter_by(batch_id=batch.id).delete()
+
+    # Clean up sessions and attendance records
+    sessions = AttendanceSession.query.filter_by(batch_id=batch.id).all()
+    for s in sessions:
+        AttendanceRecord.query.filter_by(session_id=s.id).delete()
+        db.session.delete(s)
+
+    BatchStudent.query.filter_by(batch_id=batch.id).delete()
+    BatchSubject.query.filter_by(batch_id=batch.id).delete()
+    LeaveRequest.query.filter_by(batch_id=batch.id).delete()
+
+    db.session.delete(batch)
+    db.session.commit()
+
+    log_action('DELETE_BATCH', 'BATCHES', batch_id, None, f"Permanently deleted batch {batch_code} ({batch_name})")
+    flash(f'Batch "{batch_name}" ({batch_code}) has been permanently deleted.', 'success')
+    return redirect(url_for('batches.index'))

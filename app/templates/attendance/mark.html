@@ -63,19 +63,77 @@
                     Total: {{ existing_session.total_records }} | Present: {{ existing_session.present_count }} | Absent: {{ existing_session.absent_count }} | Leave: {{ existing_session.leave_count }}
                 </div>
             </div>
-            <div class="d-flex gap-2">
+            <div class="d-flex gap-2 flex-wrap">
                 <a href="{{ url_for('attendance.view_session', session_id=existing_session.id) }}" class="btn btn-outline-dark fw-semibold">
                     <i class="bi bi-eye me-1"></i> View Attendance
                 </a>
                 <a href="{{ url_for('attendance.edit_session', session_id=existing_session.id) }}" class="btn btn-warning fw-semibold">
                     <i class="bi bi-pencil me-1"></i> Edit Attendance
                 </a>
+                {% if current_user.is_admin or current_user.is_hod %}
+                <form method="POST" action="{{ url_for('attendance.toggle_unlock') }}" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="batch_id" value="{{ selected_batch_id }}">
+                    <input type="hidden" name="subject_id" value="{{ selected_subject_id }}">
+                    <input type="hidden" name="session_date" value="{{ selected_date_str }}">
+                    <input type="hidden" name="action" value="{{ 'lock' if is_unlocked else 'unlock' }}">
+                    <button type="submit" class="btn {% if is_unlocked %}btn-outline-danger{% else %}btn-outline-success{% endif %} fw-semibold">
+                        <i class="bi {% if is_unlocked %}bi-lock-fill{% else %}bi-unlock-fill{% endif %} me-1"></i>
+                        {{ 'Lock Session' if is_unlocked else 'Unlock for Teacher' }}
+                    </button>
+                </form>
+                {% endif %}
             </div>
         </div>
     </div>
     {% else %}
+        {% if is_unlocked %}
+        <div class="alert alert-success border-success shadow-sm p-3 mb-4 rounded-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <i class="bi bi-unlock-fill fs-4 text-success"></i>
+                <div>
+                    <h6 class="fw-bold mb-0 text-success">Unlocked by Administrator</h6>
+                    <small class="text-muted">You have been granted permission to mark or edit attendance for this session.</small>
+                </div>
+            </div>
+            {% if current_user.is_admin or current_user.is_hod %}
+            <form method="POST" action="{{ url_for('attendance.toggle_unlock') }}" class="d-inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="batch_id" value="{{ selected_batch_id }}">
+                <input type="hidden" name="subject_id" value="{{ selected_subject_id }}">
+                <input type="hidden" name="session_date" value="{{ selected_date_str }}">
+                <input type="hidden" name="action" value="lock">
+                <button type="submit" class="btn btn-outline-danger btn-sm fw-semibold">
+                    <i class="bi bi-lock-fill me-1"></i> Lock Session
+                </button>
+            </form>
+            {% endif %}
+        </div>
+        {% elif not is_marking_allowed and current_user.is_teacher and not (current_user.is_admin or current_user.is_hod) %}
+        <div class="alert alert-danger border-danger shadow-sm p-4 mb-4 rounded-4" role="alert">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <i class="bi bi-lock-fill fs-3 text-danger"></i>
+                <h5 class="alert-heading fw-bold mb-0 text-danger">Attendance Marking Locked</h5>
+            </div>
+            <p class="mb-0 text-dark">{{ lock_reason }}</p>
+        </div>
+        {% elif current_user.is_admin or current_user.is_hod %}
+        <div class="d-flex justify-content-end mb-3">
+            <form method="POST" action="{{ url_for('attendance.toggle_unlock') }}" class="d-inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="batch_id" value="{{ selected_batch_id }}">
+                <input type="hidden" name="subject_id" value="{{ selected_subject_id }}">
+                <input type="hidden" name="session_date" value="{{ selected_date_str }}">
+                <input type="hidden" name="action" value="unlock">
+                <button type="submit" class="btn btn-outline-success btn-sm fw-semibold shadow-sm">
+                    <i class="bi bi-unlock-fill me-1"></i> Unlock Slot for Teacher
+                </button>
+            </form>
+        </div>
+        {% endif %}
+
         <!-- ATTENDANCE RECORDING FORM -->
-        {% if students_data %}
+        {% if students_data and (is_marking_allowed or current_user.is_admin or current_user.is_hod) %}
         <form method="POST" action="{{ url_for('attendance.mark') }}" id="attendanceForm">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <input type="hidden" name="batch_id" value="{{ selected_batch_id }}"/>

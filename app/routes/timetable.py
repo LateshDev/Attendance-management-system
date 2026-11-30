@@ -100,7 +100,7 @@ def request_correction():
         db.session.add(corr)
         db.session.commit()
         flash("Correction request submitted to teacher for verification.", "success")
-        return redirect(url_for('timetable.corrections_list'))
+        return redirect(request.referrer or url_for('timetable.corrections_list'))
 
     # Eligible records (absences or disputable)
     records = AttendanceRecord.query.filter_by(student_id=student.id).join(AttendanceSession).order_by(AttendanceSession.session_date.desc()).limit(30).all()

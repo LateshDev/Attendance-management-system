@@ -448,8 +448,11 @@ def my_attendance():
                 'percentage': m_stats['percentage']
             })
 
-    # Student's leave applications
+    # Student's leave applications and dispute requests
     my_leaves = LeaveRequest.query.filter_by(student_id=student.id).order_by(LeaveRequest.created_at.desc()).limit(5).all()
+
+    from app.models import CorrectionRequest
+    student_corrections = {cr.record_id: cr for cr in CorrectionRequest.query.filter_by(student_id=student.id).all()}
 
     return render_template(
         'students/my_attendance.html',
@@ -467,6 +470,7 @@ def my_attendance():
         end_date_str=end_date_str,
         monthly_data=monthly_data,
         my_leaves=my_leaves,
+        student_corrections=student_corrections,
         today=date.today()
     )
 

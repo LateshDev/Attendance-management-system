@@ -180,7 +180,7 @@ def seed(target_app=None):
         if not tt_version:
             tt_version = TimetableVersion(
                 batch_id=batch_vc.id,
-                version_name="Official Timetable (Effective 12 Sep 2026)",
+                version_name="Official Timetable 2026-27",
                 effective_from=date(2026, 9, 12),
                 is_active=True
             )
@@ -304,6 +304,9 @@ def seed(target_app=None):
 
                 # Ensure student user account
                 st.ensure_user_account('Student@12345')
+            else:
+                if not st.user_id or not st.user:
+                    st.ensure_user_account('Student@12345')
 
         # Ensure all students have user accounts linked
         from app.models import sync_all_student_accounts

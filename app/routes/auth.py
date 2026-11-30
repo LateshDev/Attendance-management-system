@@ -171,3 +171,31 @@ def toggle_user_status(user_id):
     log_action('TOGGLE_USER_STATUS', 'USERS', user.id, None, f"User {user.username} {status_str}")
     flash(f'User "{user.full_name}" has been {status_str}.', 'info')
     return redirect(url_for('auth.users'))
+
+
+@auth_bp.route('/users/<int:user_id>/delete', methods=['POST'])
+@admin_required
+def delete_user(user_id):
+    if user_id == current_user.id:
+        flash('You cannot delete your own admin account.', 'danger')
+        return redirect(url_for('auth.users'))
+
+    user = User.query.get_or_404(user_id)
+    user_name = user.full_name
+    role_name = user.role.name if user.role else 'USER'
+
+    from app.models import Batch, BatchSubject, Timetable, Student, AttendanceSession
+
+    # Detach from batches, subjects, timetable, and sessions to avoid FK integrity errors
+    Batch.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
+    BatchSubject.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
+    Timetable.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
+    Student.query.filter_by(user_id=user.id).update({'user_id': None})
+    AttendanceSession.query.filter_by(marked_by_id=user.id).update({'marked_by_id': current_user.id})
+
+    db.session.delete(user)
+    db.session.commit()
+
+    log_action('DELETE_USER', 'USERS', user_id, None, f"Permanently deleted user {user_name} ({role_name})")
+    flash(f'User "{user_name}" ({role_name}) has been permanently deleted.', 'success')
+    return redirect(url_for('auth.users'))

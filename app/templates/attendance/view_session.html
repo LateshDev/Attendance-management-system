@@ -14,10 +14,23 @@
             Subject: <b>{{ session.subject.subject_name }}</b> | Date: <b>{{ session.session_date.strftime('%d-%m-%Y') }}</b> | Marked by: <b>{{ session.marked_by.full_name }}</b>
         </p>
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex gap-2 flex-wrap">
         <a href="{{ url_for('attendance.edit_session', session_id=session.id) }}" class="btn btn-warning">
             <i class="bi bi-pencil me-1"></i> Edit Session
         </a>
+        {% if current_user.is_admin or current_user.is_hod %}
+        <form method="POST" action="{{ url_for('attendance.toggle_unlock') }}" class="d-inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="batch_id" value="{{ session.batch_id }}">
+            <input type="hidden" name="subject_id" value="{{ session.subject_id }}">
+            <input type="hidden" name="session_date" value="{{ session.session_date.strftime('%Y-%m-%d') }}">
+            <input type="hidden" name="action" value="{{ 'lock' if is_unlocked else 'unlock' }}">
+            <button type="submit" class="btn {% if is_unlocked %}btn-outline-danger{% else %}btn-outline-success{% endif %}">
+                <i class="bi {% if is_unlocked %}bi-lock-fill{% else %}bi-unlock-fill{% endif %} me-1"></i>
+                {{ 'Lock for Teacher' if is_unlocked else 'Unlock for Teacher' }}
+            </button>
+        </form>
+        {% endif %}
         <a href="{{ url_for('attendance.history') }}" class="btn btn-outline-secondary">
             <i class="bi bi-arrow-left me-1"></i> Back to History
         </a>
