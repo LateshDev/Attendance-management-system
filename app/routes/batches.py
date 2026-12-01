@@ -5,7 +5,7 @@ from datetime import date
 
 from app.models import db, Batch, User, Student, BatchStudent, Subject, BatchSubject, Role
 from app.forms import BatchForm
-from app.utils.decorators import admin_required, teacher_or_admin_required, check_batch_access
+from app.utils.decorators import admin_required, teacher_or_admin_required, check_batch_access, get_teacher_batch_ids
 from app.utils.audit import log_action
 
 batches_bp = Blueprint('batches', __name__)
@@ -18,8 +18,9 @@ def index():
     status_filter = request.args.get('status', 'Active').strip()
 
     query = Batch.query
-    if current_user.is_teacher:
-        query = query.filter_by(teacher_id=current_user.id)
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        t_batch_ids = get_teacher_batch_ids(current_user)
+        query = query.filter(Batch.id.in_(t_batch_ids) if t_batch_ids else False)
 
     if search:
         query = query.filter(

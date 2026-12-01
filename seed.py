@@ -1,14 +1,31 @@
 """
 Database Seed Script
-Populates the database with roles, admin/HOD/teacher accounts, B.Tech CSE 3rd Year V(C) batch,
-official subjects, the complete Monday-Saturday timetable, students, and demo attendance.
+Populates the database with roles, admin/HOD accounts, official timetable teachers ONLY,
+B.Tech CSE 3rd Year V(C) batch, official subjects, Monday-Saturday timetable,
+15 random students in COM format (COM-001 to COM-015), and sample attendance.
 """
+import random
 from datetime import date, time, timedelta
 from app.models import (
     db, Role, User, Batch, Subject, BatchSubject, Student, BatchStudent,
     AttendanceSession, AttendanceRecord, LeaveRequest, Setting, AuditLog,
-    TimetableVersion, Timetable
+    TimetableVersion, Timetable, AttendanceUnlock, CorrectionRequest
 )
+
+
+def _delete_user_safely(user_obj, fallback_admin_id):
+    """Detach all foreign-key references before deleting a legacy user."""
+    Batch.query.filter_by(teacher_id=user_obj.id).update({'teacher_id': None})
+    BatchSubject.query.filter_by(teacher_id=user_obj.id).update({'teacher_id': None})
+    Timetable.query.filter_by(teacher_id=user_obj.id).update({'teacher_id': None})
+    Student.query.filter_by(user_id=user_obj.id).update({'user_id': None})
+    AttendanceSession.query.filter_by(marked_by_id=user_obj.id).update({'marked_by_id': fallback_admin_id})
+    AttendanceUnlock.query.filter_by(unlocked_by_id=user_obj.id).update({'unlocked_by_id': fallback_admin_id})
+    CorrectionRequest.query.filter_by(teacher_id=user_obj.id).update({'teacher_id': None})
+    LeaveRequest.query.filter_by(reviewed_by_id=user_obj.id).update({'reviewed_by_id': None})
+    AuditLog.query.filter_by(user_id=user_obj.id).update({'user_id': None})
+    db.session.delete(user_obj)
+
 
 def seed(target_app=None):
     def run_seed():
@@ -78,20 +95,29 @@ def seed(target_app=None):
         db.session.commit()
 
         # -------------------------------------------------------------
-        # 4. SAMPLE TEACHER ACCOUNTS (7 Sample Teachers from Spec)
+        # 4. TIMETABLE TEACHERS ONLY (Exact 7 Faculty from Timetable)
         # -------------------------------------------------------------
         teachers_data = [
-            ("HBT", "Harish Bhatt Tripathi", "hbt@example.com", "EMP101"),
-            ("RPL", "Rahul Prakash Lal", "rpl@example.com", "EMP102"),
-            ("PMA", "Priya Mehta Arora", "pma@example.com", "EMP103"),
-            ("SBT", "Sneha Bansal Tyagi", "sbt@example.com", "EMP104"),
-            ("DPR", "Deepak Pratap Rawat", "dpr@example.com", "EMP105"),
-            ("AJM", "Anjali Joshi Mehta", "ajm@example.com", "EMP106"),
-            ("PM", "Pankaj Mishra", "pm@example.com", "EMP107")
+            ("HBT", "Harish Bhatt Tripathi", "hbt@example.com"),
+            ("RPL", "Rahul Prakash Lal", "rpl@example.com"),
+            ("PMA", "Priya Mehta Arora", "pma@example.com"),
+            ("SBT", "Sneha Bansal Tyagi", "sbt@example.com"),
+            ("DPR", "Deepak Pratap Rawat", "dpr@example.com"),
+            ("AJM", "Anjali Joshi Mehta", "ajm@example.com"),
+            ("PM", "Pankaj Mishra", "pm@example.com")
         ]
 
+        allowed_teacher_emails = {email for _, _, email in teachers_data}
+
+        # Remove any teacher accounts not present in the official timetable
+        extra_teachers = User.query.join(Role).filter(Role.name == 'TEACHER').all()
+        for extra_t in extra_teachers:
+            if extra_t.email.lower() not in allowed_teacher_emails:
+                _delete_user_safely(extra_t, admin_user.id)
+        db.session.commit()
+
         teacher_map = {}
-        for initials, name, email, emp_id in teachers_data:
+        for initials, name, email in teachers_data:
             t_user = User.query.filter_by(email=email).first()
             if not t_user:
                 t_user = User(
@@ -108,12 +134,16 @@ def seed(target_app=None):
                 db.session.flush()
             else:
                 t_user.initials = initials
+                t_user.full_name = name
+                t_user.username = initials.lower()
+                t_user.role_id = roles_map['TEACHER'].id
+                t_user.is_active = True
             teacher_map[initials] = t_user
 
         db.session.commit()
 
         # -------------------------------------------------------------
-        # 5. BATCH: B.Tech CSE 3rd Year V(C) (Room 5208)
+        # 5. BATCH: B.Tech CSE 3rd Year V(C)
         # -------------------------------------------------------------
         batch_vc = Batch.query.filter_by(batch_code='BTECH-CSE-3C').first()
         if not batch_vc:
@@ -127,6 +157,9 @@ def seed(target_app=None):
             )
             db.session.add(batch_vc)
             db.session.flush()
+        else:
+            batch_vc.status = 'Active'
+            batch_vc.teacher_id = teacher_map['HBT'].id
 
         # -------------------------------------------------------------
         # 6. SUBJECTS (Official Timetable Curriculum)
@@ -146,6 +179,21 @@ def seed(target_app=None):
             ("Software Engineering and QA Tutorial", "S/W QA Tutorial", "SBT")
         ]
 
+        allowed_subject_codes = {scode for _, scode, _ in subjects_data}
+
+        # Clean up unused legacy non-timetable subjects (e.g. ACC-101, BST-102, etc.)
+        for legacy_sub in Subject.query.all():
+            if legacy_sub.subject_code not in allowed_subject_codes:
+                has_sessions = AttendanceSession.query.filter_by(subject_id=legacy_sub.id).first() is not None
+                has_tt = Timetable.query.filter_by(subject_id=legacy_sub.id).first() is not None
+                if not has_sessions and not has_tt:
+                    BatchSubject.query.filter_by(subject_id=legacy_sub.id).delete()
+                    AttendanceUnlock.query.filter_by(subject_id=legacy_sub.id).delete()
+                    db.session.delete(legacy_sub)
+                else:
+                    legacy_sub.status = 'Inactive'
+        db.session.commit()
+
         subject_map = {}
         for sname, scode, t_init in subjects_data:
             subj = Subject.query.filter_by(subject_code=scode).first()
@@ -158,18 +206,23 @@ def seed(target_app=None):
                 )
                 db.session.add(subj)
                 db.session.flush()
+            else:
+                subj.status = 'Active'
+                subj.subject_name = sname
             subject_map[scode] = subj
 
-            # Link subject to batch
+            # Link subject & exact timetable teacher to batch
+            t_usr = teacher_map.get(t_init)
             bs = BatchSubject.query.filter_by(batch_id=batch_vc.id, subject_id=subj.id).first()
             if not bs:
-                t_usr = teacher_map.get(t_init)
                 bs = BatchSubject(
                     batch_id=batch_vc.id,
                     subject_id=subj.id,
                     teacher_id=t_usr.id if t_usr else None
                 )
                 db.session.add(bs)
+            else:
+                bs.teacher_id = t_usr.id if t_usr else None
 
         db.session.commit()
 
@@ -186,6 +239,8 @@ def seed(target_app=None):
             )
             db.session.add(tt_version)
             db.session.flush()
+        else:
+            tt_version.is_active = True
 
         p_times = {
             1: (time(9, 0), time(10, 0)),
@@ -242,42 +297,86 @@ def seed(target_app=None):
 
         for day, slots in weekly_schedule.items():
             for p_num, s_code, t_init, p_type in slots:
+                st_t, et_t = p_times[p_num]
+                sub = subject_map.get(s_code)
+                t_usr = teacher_map.get(t_init)
                 existing_slot = Timetable.query.filter_by(
                     version_id=tt_version.id,
                     day_of_week=day,
                     period_number=p_num
                 ).first()
                 if not existing_slot:
-                    st, et = p_times[p_num]
-                    sub = subject_map.get(s_code)
-                    t_usr = teacher_map.get(t_init)
                     slot = Timetable(
                         version_id=tt_version.id,
                         batch_id=batch_vc.id,
                         day_of_week=day,
                         period_number=p_num,
-                        start_time=st,
-                        end_time=et,
+                        start_time=st_t,
+                        end_time=et_t,
                         subject_id=sub.id if sub else None,
                         teacher_id=t_usr.id if t_usr else None,
                         room_number="5208",
                         period_type=p_type
                     )
                     db.session.add(slot)
+                else:
+                    existing_slot.batch_id = batch_vc.id
+                    existing_slot.start_time = st_t
+                    existing_slot.end_time = et_t
+                    existing_slot.subject_id = sub.id if sub else None
+                    existing_slot.teacher_id = t_usr.id if t_usr else None
+                    existing_slot.period_type = p_type
 
         db.session.commit()
 
         # -------------------------------------------------------------
-        # 8. SAMPLE STUDENTS
+        # 8. 15 RANDOM STUDENTS IN COM FORMAT (COM-001 TO COM-015)
         # -------------------------------------------------------------
         students_data = [
-            ("24BCSE001", "Deepesh Singh", "deepesh@example.com", "+91 7827865981"),
-            ("24BCSE002", "Latesh Sharma", "latesh@example.com", "+91 9876543210"),
-            ("24BCSE003", "Aarav Gupta", "aarav@example.com", "+91 9876543211"),
-            ("24BCSE004", "Riya Patel", "riya@example.com", "+91 9876543212"),
-            ("24BCSE005", "Vikram Malhotra", "vikram@example.com", "+91 9876543213")
+            ("COM-001", "Rahul Sharma", "rahul.s@example.com", "+91 9811001101"),
+            ("COM-002", "Aman Gupta", "aman.g@example.com", "+91 9811001102"),
+            ("COM-003", "Priya Patel", "priya.p@example.com", "+91 9811001103"),
+            ("COM-004", "Neha Kapoor", "neha.k@example.com", "+91 9811001104"),
+            ("COM-005", "Vikram Singh", "vikram.s@example.com", "+91 9811001105"),
+            ("COM-006", "Aditya Joshi", "aditya.j@example.com", "+91 9811001106"),
+            ("COM-007", "Rohan Mehta", "rohan.m@example.com", "+91 9811001107"),
+            ("COM-008", "Anjali Nair", "anjali.n@example.com", "+91 9811001108"),
+            ("COM-009", "Deepak Verma", "deepak.v@example.com", "+91 9811001109"),
+            ("COM-010", "Kavita Rao", "kavita.r@example.com", "+91 9811001110"),
+            ("COM-011", "Manish Reddy", "manish.r@example.com", "+91 9811001111"),
+            ("COM-012", "Arjun Saxena", "arjun.s@example.com", "+91 9811001112"),
+            ("COM-013", "Divya Iyer", "divya.i@example.com", "+91 9811001113"),
+            ("COM-014", "Karan Chopra", "karan.c@example.com", "+91 9811001114"),
+            ("COM-015", "Tanvi Bhatia", "tanvi.b@example.com", "+91 9811001115"),
         ]
+        target_rolls = {roll for roll, _, _, _ in students_data}
 
+        # Clean up legacy/stale seeded students (COM-101..105, CS-001..005, 24BCSE*)
+        for old_st in Student.query.all():
+            if old_st.roll_number.upper() not in target_rolls:
+                old_uid = old_st.user_id
+                CorrectionRequest.query.filter_by(student_id=old_st.id).delete()
+                LeaveRequest.query.filter_by(student_id=old_st.id).delete()
+                AttendanceRecord.query.filter_by(student_id=old_st.id).delete()
+                BatchStudent.query.filter_by(student_id=old_st.id).delete()
+                db.session.delete(old_st)
+                db.session.flush()
+                if old_uid:
+                    old_user = User.query.get(old_uid)
+                    if old_user and old_user.is_student:
+                        _delete_user_safely(old_user, admin_user.id)
+
+        db.session.commit()
+
+        # Also purge any orphaned STUDENT user accounts whose username/email might collide
+        student_role = roles_map['STUDENT']
+        for stu_user in User.query.filter_by(role_id=student_role.id).all():
+            linked_st = Student.query.filter_by(user_id=stu_user.id).first()
+            if not linked_st or linked_st.roll_number.upper() not in target_rolls:
+                _delete_user_safely(stu_user, admin_user.id)
+        db.session.commit()
+
+        enrolled_students = []
         for roll, sname, semail, sphone in students_data:
             st = Student.query.filter_by(roll_number=roll).first()
             if not st:
@@ -291,8 +390,15 @@ def seed(target_app=None):
                 )
                 db.session.add(st)
                 db.session.flush()
+            else:
+                st.student_name = sname
+                st.email = semail
+                st.mobile_number = sphone
+                st.status = 'Active'
 
-                # Enroll in Batch V(C)
+            # Ensure active enrollment in Batch V(C)
+            bs = BatchStudent.query.filter_by(batch_id=batch_vc.id, student_id=st.id).first()
+            if not bs:
                 bs = BatchStudent(
                     batch_id=batch_vc.id,
                     student_id=st.id,
@@ -301,19 +407,80 @@ def seed(target_app=None):
                     status='Active'
                 )
                 db.session.add(bs)
-
-                # Ensure student user account
-                st.ensure_user_account('Student@12345')
             else:
-                if not st.user_id or not st.user:
-                    st.ensure_user_account('Student@12345')
+                bs.status = 'Active'
+                bs.roll_number_in_batch = roll
 
-        # Ensure all students have user accounts linked
-        from app.models import sync_all_student_accounts
-        sync_all_student_accounts('Student@12345')
+            # Ensure active linked student user account with roll-number username
+            u_acc = st.ensure_user_account('Student@12345')
+            u_acc.username = roll.lower()
+            u_acc.email = semail.lower()
+            u_acc.full_name = sname
+            u_acc.is_active = True
+            u_acc.set_password('Student@12345')
+
+            enrolled_students.append(st)
 
         db.session.commit()
-        print("Database seeding completed with official B.Tech CSE V(C) Timetable & Faculty!")
+
+        # -------------------------------------------------------------
+        # 9. SAMPLE TIMETABLE-ALIGNED ATTENDANCE SESSIONS (If empty)
+        # -------------------------------------------------------------
+        if AttendanceSession.query.filter_by(batch_id=batch_vc.id).count() == 0:
+            rng = random.Random(2026)
+            # Pick up to 2 recent non-Sunday dates before today
+            past_days = []
+            offset = 1
+            while len(past_days) < 2 and offset <= 7:
+                candidate_date = date.today() - timedelta(days=offset)
+                if candidate_date.strftime('%A') in weekly_schedule:
+                    past_days.append(candidate_date)
+                offset += 1
+
+            for idx, sess_date in enumerate(past_days):
+                day_name = sess_date.strftime('%A')
+                # Take Period 1 and Period 2 from that day's timetable
+                for p_num, s_code, t_init, _ in weekly_schedule[day_name][:2]:
+                    if not s_code or not t_init:
+                        continue
+                    subj = subject_map.get(s_code)
+                    t_usr = teacher_map.get(t_init)
+                    if not subj or not t_usr:
+                        continue
+
+                    existing_sess = AttendanceSession.query.filter_by(
+                        batch_id=batch_vc.id,
+                        subject_id=subj.id,
+                        session_date=sess_date
+                    ).first()
+                    if existing_sess:
+                        continue
+
+                    sess = AttendanceSession(
+                        batch_id=batch_vc.id,
+                        subject_id=subj.id,
+                        session_date=sess_date,
+                        marked_by_id=t_usr.id,
+                        remarks=f"Period {p_num} ({day_name})"
+                    )
+                    db.session.add(sess)
+                    db.session.flush()
+
+                    for st in enrolled_students:
+                        # Give COM-001 at least one Absent record on the first session to test dispute flow
+                        if idx == 0 and p_num == 1 and st.roll_number == 'COM-001':
+                            rec_status = 'Absent'
+                        else:
+                            rec_status = 'Present' if rng.random() < 0.85 else 'Absent'
+                        db.session.add(AttendanceRecord(
+                            session_id=sess.id,
+                            student_id=st.id,
+                            status=rec_status
+                        ))
+
+            db.session.commit()
+
+        print("Database seeding completed with timetable teachers and 15 COM students!")
 
     if target_app:
         with target_app.app_context():
@@ -321,10 +488,10 @@ def seed(target_app=None):
     else:
         run_seed()
 
+
 if __name__ == '__main__':
-    import os
-    import sys
     from app import create_app
+    import os
     config_name = os.environ.get('FLASK_CONFIG') or ('production' if os.environ.get('DATABASE_URL') else 'development')
     standalone_app = create_app(config_name)
     try:

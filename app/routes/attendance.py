@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, redirect, url_for, flash, request, jsonify, abort
 from flask_login import login_required, current_user
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
+from zoneinfo import ZoneInfo
 from calendar import monthrange
 from sqlalchemy import or_
 
@@ -9,10 +10,18 @@ from app.models import (
     AttendanceSession, AttendanceRecord, LeaveRequest, User,
     AttendanceUnlock, Timetable
 )
-from app.utils.decorators import teacher_or_admin_required, check_batch_access
+from app.utils.decorators import teacher_or_admin_required, check_batch_access, get_teacher_batch_ids
 from app.utils.audit import log_action
 
 attendance_bp = Blueprint('attendance', __name__)
+
+
+def get_ist_now():
+    """Return current datetime in Asia/Kolkata (IST) for lecture schedule checks."""
+    try:
+        return datetime.now(ZoneInfo("Asia/Kolkata"))
+    except Exception:
+        return datetime.utcnow() + timedelta(hours=5, minutes=30)
 
 
 def check_teacher_marking_window(batch_id, subject_id, session_date, user):
@@ -35,8 +44,9 @@ def check_teacher_marking_window(batch_id, subject_id, session_date, user):
     if not is_assigned:
         return False, "Access Denied: You are not authorized to mark attendance for this subject."
 
-    # 3. Date check: Must be today's date
-    today = date.today()
+    # 3. Date check: Must be today's date (IST)
+    now_ist = get_ist_now()
+    today = now_ist.date()
     if session_date != today:
         if session_date < today:
             return False, f"Attendance window for {session_date.strftime('%d-%m-%Y')} has closed. Only Admin or HOD can unlock past attendance."
@@ -44,7 +54,7 @@ def check_teacher_marking_window(batch_id, subject_id, session_date, user):
             return False, "Attendance cannot be marked for future dates."
 
     # 4. Timetable time slot check
-    today_day = datetime.now().strftime('%A')
+    today_day = now_ist.strftime('%A')
     slots = Timetable.query.filter_by(
         batch_id=batch_id,
         subject_id=subject_id,
@@ -59,7 +69,7 @@ def check_teacher_marking_window(batch_id, subject_id, session_date, user):
             return False, f"According to today's timetable, this lecture is scheduled for {teacher_name}."
         return False, f"According to the official timetable, you do not have a scheduled lecture for this subject on {today_day}."
 
-    now_time = datetime.now().time()
+    now_time = now_ist.time()
     for s in slots:
         if s.start_time <= now_time <= s.end_time:
             return True, "Active Lecture Slot"
@@ -79,7 +89,7 @@ def check_teacher_marking_window(batch_id, subject_id, session_date, user):
 @attendance_bp.route('/mark', methods=['GET', 'POST'])
 @teacher_or_admin_required
 def mark():
-    today_str = date.today().strftime('%Y-%m-%d')
+    today_str = get_ist_now().date().strftime('%Y-%m-%d')
     selected_batch_id = request.args.get('batch_id', type=int) or request.form.get('batch_id', type=int)
     selected_subject_id = request.args.get('subject_id', type=int) or request.form.get('subject_id', type=int)
     selected_date_str = request.args.get('session_date', today_str) or request.form.get('session_date', today_str)
@@ -87,16 +97,13 @@ def mark():
     try:
         session_date = datetime.strptime(selected_date_str, '%Y-%m-%d').date()
     except (ValueError, TypeError):
-        session_date = date.today()
+        session_date = get_ist_now().date()
         selected_date_str = today_str
 
     # Restrict batches for teachers
     if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
-        teacher_bids = {b.id for b in Batch.query.filter_by(teacher_id=current_user.id, status='Active').all()}
-        bs_bids = {bs.batch_id for bs in BatchSubject.query.filter_by(teacher_id=current_user.id).all()}
-        tt_bids = {t.batch_id for t in Timetable.query.filter_by(teacher_id=current_user.id).all()}
-        all_teacher_batch_ids = teacher_bids | bs_bids | tt_bids
-        batches = Batch.query.filter(Batch.id.in_(all_teacher_batch_ids), Batch.status == 'Active').order_by(Batch.batch_name).all()
+        all_teacher_batch_ids = get_teacher_batch_ids(current_user)
+        batches = Batch.query.filter(Batch.id.in_(all_teacher_batch_ids) if all_teacher_batch_ids else False, Batch.status == 'Active').order_by(Batch.batch_name).all()
     else:
         batches = Batch.query.filter_by(status='Active').order_by(Batch.batch_name).all()
 
@@ -393,10 +400,9 @@ def history():
 
     query = AttendanceRecord.query.join(AttendanceSession).join(Student).join(Batch, AttendanceSession.batch_id == Batch.id)
 
-    if current_user.is_teacher:
-        teacher_batches = Batch.query.filter_by(teacher_id=current_user.id).all()
-        t_batch_ids = [b.id for b in teacher_batches]
-        query = query.filter(AttendanceSession.batch_id.in_(t_batch_ids))
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        t_batch_ids = get_teacher_batch_ids(current_user)
+        query = query.filter(AttendanceSession.batch_id.in_(t_batch_ids) if t_batch_ids else False)
 
     if batch_filter:
         query = query.filter(AttendanceSession.batch_id == batch_filter)
@@ -424,8 +430,9 @@ def history():
     pagination = query.order_by(AttendanceSession.session_date.desc(), AttendanceRecord.id.desc()).paginate(page=page, per_page=20, error_out=False)
 
     batches = Batch.query.filter_by(status='Active').order_by(Batch.batch_name).all()
-    if current_user.is_teacher:
-        batches = [b for b in batches if b.teacher_id == current_user.id]
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        t_batch_ids = get_teacher_batch_ids(current_user)
+        batches = [b for b in batches if b.id in t_batch_ids]
 
     subjects = Subject.query.filter_by(status='Active').order_by(Subject.subject_name).all()
 
@@ -462,8 +469,9 @@ def monthly():
     days = list(range(1, num_days + 1))
 
     batches = Batch.query.filter_by(status='Active').order_by(Batch.batch_name).all()
-    if current_user.is_teacher:
-        batches = [b for b in batches if b.teacher_id == current_user.id]
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        t_batch_ids = get_teacher_batch_ids(current_user)
+        batches = [b for b in batches if b.id in t_batch_ids]
 
     subjects = Subject.query.filter_by(status='Active').order_by(Subject.subject_name).all()
 

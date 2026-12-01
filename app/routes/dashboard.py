@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from sqlalchemy import func
 
 from app.models import db, User, Batch, Student, Subject, AttendanceSession, AttendanceRecord, Setting, Role
+from app.utils.decorators import get_teacher_batch_ids
 
 dashboard_bp = Blueprint('dashboard', __name__)
 
@@ -17,8 +18,9 @@ def index():
     today = date.today()
 
     # Scope batches if user is teacher
-    if current_user.is_teacher:
-        batches_query = Batch.query.filter_by(teacher_id=current_user.id, status='Active')
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        t_batch_ids = get_teacher_batch_ids(current_user)
+        batches_query = Batch.query.filter(Batch.id.in_(t_batch_ids) if t_batch_ids else False, Batch.status == 'Active')
     else:
         batches_query = Batch.query.filter_by(status='Active')
 

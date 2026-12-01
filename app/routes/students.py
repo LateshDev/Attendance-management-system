@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 
 from app.models import db, Student, Batch, BatchStudent, AttendanceRecord, AttendanceSession, Setting, LeaveRequest, Subject
 from app.forms import StudentForm, StudentImportForm
-from app.utils.decorators import admin_required, teacher_or_admin_required
+from app.utils.decorators import admin_required, teacher_or_admin_required, get_teacher_batch_ids
 from app.utils.audit import log_action
 
 students_bp = Blueprint('students', __name__)
@@ -23,14 +23,20 @@ def index():
     page = request.args.get('page', 1, type=int)
 
     query = Student.query
-    if current_user.is_teacher:
-        # Limit to batches assigned to this teacher
-        teacher_batches = Batch.query.filter_by(teacher_id=current_user.id).all()
-        t_batch_ids = [b.id for b in teacher_batches]
-        query = query.join(BatchStudent).filter(BatchStudent.batch_id.in_(t_batch_ids))
+    joined_bs = False
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        # Limit to batches assigned to this teacher (coordinator, subject, or timetable)
+        t_batch_ids = get_teacher_batch_ids(current_user)
+        query = query.join(BatchStudent).filter(
+            BatchStudent.batch_id.in_(t_batch_ids) if t_batch_ids else False,
+            BatchStudent.status == 'Active'
+        ).distinct()
+        joined_bs = True
 
     if batch_filter:
-        query = query.join(BatchStudent).filter(BatchStudent.batch_id == batch_filter, BatchStudent.status == 'Active')
+        if not joined_bs:
+            query = query.join(BatchStudent)
+        query = query.filter(BatchStudent.batch_id == batch_filter, BatchStudent.status == 'Active')
 
     if status_filter:
         query = query.filter(Student.status == status_filter)
@@ -48,8 +54,9 @@ def index():
     pagination = query.order_by(Student.roll_number).paginate(page=page, per_page=15, error_out=False)
     
     batches_list = Batch.query.filter_by(status='Active').order_by(Batch.batch_name).all()
-    if current_user.is_teacher:
-        batches_list = [b for b in batches_list if b.teacher_id == current_user.id]
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        t_batch_ids = get_teacher_batch_ids(current_user)
+        batches_list = [b for b in batches_list if b.id in t_batch_ids]
 
     threshold = float(Setting.get_value('low_attendance_threshold', 75.0))
 
@@ -129,9 +136,8 @@ def profile(student_id):
     batches = student.get_batches()
 
     # Teacher check: can only view if student belongs to their batch
-    if current_user.is_teacher:
-        teacher_batches = Batch.query.filter_by(teacher_id=current_user.id).all()
-        teacher_batch_ids = {b.id for b in teacher_batches}
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        teacher_batch_ids = get_teacher_batch_ids(current_user)
         student_batch_ids = {b.id for b in batches}
         if not (teacher_batch_ids & student_batch_ids):
             flash('Access denied: You do not have permission to view this student profile.', 'danger')

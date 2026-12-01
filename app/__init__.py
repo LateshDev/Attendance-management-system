@@ -35,11 +35,18 @@ def create_app(config_name='default'):
     @app.route('/health')
     def health():
         try:
-            from app.models import Student
-            s_count = Student.query.count()
+            from app.models import Student, User, Role
+            s_count = Student.query.filter_by(status='Active').count()
+            t_count = User.query.join(Role).filter(Role.name == 'TEACHER', User.is_active == True).count()
         except Exception:
             s_count = -1
-        return jsonify({"status": "ok", "version": "v1.0.3-features", "students_count": s_count}), 200
+            t_count = -1
+        return jsonify({
+            "status": "ok",
+            "version": "v1.0.4-timetable-com15",
+            "students_count": s_count,
+            "teachers_count": t_count
+        }), 200
 
     # Mobile App Install Landing Page
     @app.route('/install')
@@ -97,19 +104,27 @@ def create_app(config_name='default'):
     app.register_blueprint(timetable_bp, url_prefix='/timetable')
 
     # Automatically ensure database tables and official timetable seed exist
-    with app.app_context():
-        try:
-            from app.models import auto_migrate_schema
-            auto_migrate_schema()
-            db.create_all()
-            from app.models import User, Batch, Student
-            if not User.query.filter_by(email='admin@example.com').first() or not Batch.query.filter_by(batch_code='BTECH-CSE-3C').first() or Student.query.count() == 0:
-                import seed
-                seed.seed()
-            from app.models import sync_all_student_accounts
-            sync_all_student_accounts()
-        except Exception as e:
-            print("Auto-init/seed warning:", e)
+    if not app.config.get('TESTING'):
+        with app.app_context():
+            try:
+                from app.models import auto_migrate_schema
+                auto_migrate_schema()
+                db.create_all()
+                from app.models import User, Batch, Student, Setting
+                needs_seed = (
+                    not User.query.filter_by(email='admin@example.com').first()
+                    or not Batch.query.filter_by(batch_code='BTECH-CSE-3C').first()
+                    or Student.query.count() == 0
+                    or Setting.get_value('seed_v3_com15_timetable') != 'done'
+                )
+                if needs_seed:
+                    import seed
+                    seed.seed()
+                    Setting.set_value('seed_v3_com15_timetable', 'done', 'Synced timetable teachers and 15 COM students')
+                from app.models import sync_all_student_accounts
+                sync_all_student_accounts()
+            except Exception as e:
+                print("Auto-init/seed warning:", e)
 
     # Error Handlers
     @app.errorhandler(403)

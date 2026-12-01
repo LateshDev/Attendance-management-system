@@ -184,14 +184,21 @@ def delete_user(user_id):
     user_name = user.full_name
     role_name = user.role.name if user.role else 'USER'
 
-    from app.models import Batch, BatchSubject, Timetable, Student, AttendanceSession
+    from app.models import (
+        Batch, BatchSubject, Timetable, Student, AttendanceSession,
+        AttendanceUnlock, CorrectionRequest, LeaveRequest, AuditLog
+    )
 
-    # Detach from batches, subjects, timetable, and sessions to avoid FK integrity errors
+    # Detach from batches, subjects, timetable, sessions, unlocks, corrections, and logs to avoid FK integrity errors
     Batch.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
     BatchSubject.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
     Timetable.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
     Student.query.filter_by(user_id=user.id).update({'user_id': None})
     AttendanceSession.query.filter_by(marked_by_id=user.id).update({'marked_by_id': current_user.id})
+    AttendanceUnlock.query.filter_by(unlocked_by_id=user.id).update({'unlocked_by_id': current_user.id})
+    CorrectionRequest.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
+    LeaveRequest.query.filter_by(reviewed_by_id=user.id).update({'reviewed_by_id': None})
+    AuditLog.query.filter_by(user_id=user.id).update({'user_id': None})
 
     db.session.delete(user)
     db.session.commit()
