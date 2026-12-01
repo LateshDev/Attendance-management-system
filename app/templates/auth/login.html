@@ -3,8 +3,8 @@
 {% block title %}Sign In - Attendance Management System{% endblock %}
 
 {% block content %}
-<div class="row justify-content-center align-items-center min-vh-100 py-5">
-    <div class="col-11 col-sm-9 col-md-7 col-lg-5 col-xl-4">
+<div class="row justify-content-center align-items-center min-vh-100 py-4">
+    <div class="col-11 col-sm-10 col-md-8 col-lg-6 col-xl-5">
         <div class="card shadow-lg border-0 rounded-4 overflow-hidden">
             <div class="card-header bg-primary text-white text-center py-4 border-0">
                 <div class="d-inline-flex align-items-center justify-content-center bg-white rounded-circle shadow-sm p-1 mb-2" style="width: 68px; height: 68px;">
@@ -14,10 +14,10 @@
                 <p class="mb-0 text-white-50 small">Batch-wise Attendance Management System</p>
             </div>
 
-            <div class="card-body p-4 p-md-5 bg-white">
+            <div class="card-body p-4 p-md-4 bg-white">
                 <h5 class="fw-bold text-dark mb-3 text-center">Account Sign In</h5>
                 
-                <form method="POST" action="{{ url_for('auth.login') }}">
+                <form method="POST" action="{{ url_for('auth.login') }}" id="loginForm">
                     {{ form.hidden_tag() }}
 
                     <div class="mb-3">
@@ -61,29 +61,83 @@
                     </div>
                 </form>
 
-                <!-- Demo Credentials Box -->
-                <div class="p-3 bg-light rounded-3 border">
-                    <div class="fw-bold small text-dark mb-2 d-flex align-items-center gap-1">
-                        <i class="bi bi-key-fill text-warning"></i> Demo Login Credentials:
+                <!-- Quick 1-Tap Login Tabs -->
+                <div class="p-3 bg-light rounded-4 border">
+                    <div class="fw-bold small text-dark mb-2 d-flex align-items-center justify-content-between">
+                        <span><i class="bi bi-lightning-charge-fill text-warning me-1"></i> Quick 1-Tap Login</span>
+                        <span class="text-muted fw-normal" style="font-size: 0.72rem;">Tap any icon to sign in</span>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center mb-1 small">
-                        <span class="badge bg-primary text-uppercase">Admin</span>
-                        <code class="user-select-all">admin@example.com</code> / <code class="user-select-all">Admin@12345</code>
+
+                    <!-- Admin & HOD -->
+                    <div class="mb-2">
+                        <div class="text-uppercase text-muted fw-semibold mb-1" style="font-size: 0.68rem;">Administration</div>
+                        <div class="row g-2">
+                            <div class="col-6">
+                                <button type="button" class="btn btn-outline-primary btn-sm w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 py-2 quick-login-btn" data-login="admin@example.com" data-pass="Admin@12345">
+                                    <i class="bi bi-shield-lock-fill"></i>
+                                    <span>Admin</span>
+                                </button>
+                            </div>
+                            <div class="col-6">
+                                <button type="button" class="btn btn-outline-info text-dark btn-sm w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 py-2 quick-login-btn" data-login="hod.cse@example.com" data-pass="Hod@12345">
+                                    <i class="bi bi-person-badge-fill text-info"></i>
+                                    <span>HOD (CSE)</span>
+                                </button>
+                            </div>
+                        </div>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center mb-1 small">
-                        <span class="badge bg-info text-dark text-uppercase">HOD (CSE)</span>
-                        <code class="user-select-all">hod.cse@example.com</code> / <code class="user-select-all">Hod@12345</code>
+
+                    <!-- All Timetable Teachers -->
+                    <div class="mb-2">
+                        <div class="text-uppercase text-muted fw-semibold mb-1" style="font-size: 0.68rem;">Timetable Faculty</div>
+                        <div class="d-flex flex-wrap gap-1">
+                            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill fw-semibold py-1 px-2 quick-login-btn" data-login="hbt@example.com" data-pass="Teacher@12345" title="Harish Bhatt Tripathi - TQM">
+                                <i class="bi bi-person-workspace me-1"></i>HBT <small class="opacity-75">(TQM)</small>
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill fw-semibold py-1 px-2 quick-login-btn" data-login="rpl@example.com" data-pass="Teacher@12345" title="Rahul Prakash Lal - CN & CN Lab">
+                                <i class="bi bi-person-workspace me-1"></i>RPL <small class="opacity-75">(CN)</small>
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill fw-semibold py-1 px-2 quick-login-btn" data-login="pma@example.com" data-pass="Teacher@12345" title="Priya Mehta Arora - OS & OS Lab">
+                                <i class="bi bi-person-workspace me-1"></i>PMA <small class="opacity-75">(OS)</small>
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill fw-semibold py-1 px-2 quick-login-btn" data-login="sbt@example.com" data-pass="Teacher@12345" title="Sneha Bansal Tyagi - S/W QA">
+                                <i class="bi bi-person-workspace me-1"></i>SBT <small class="opacity-75">(S/W QA)</small>
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill fw-semibold py-1 px-2 quick-login-btn" data-login="dpr@example.com" data-pass="Teacher@12345" title="Deepak Pratap Rawat - Spreadsheet Lab">
+                                <i class="bi bi-person-workspace me-1"></i>DPR <small class="opacity-75">(Lab)</small>
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill fw-semibold py-1 px-2 quick-login-btn" data-login="ajm@example.com" data-pass="Teacher@12345" title="Anjali Joshi Mehta - Machine Learning">
+                                <i class="bi bi-person-workspace me-1"></i>AJM <small class="opacity-75">(ML)</small>
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill fw-semibold py-1 px-2 quick-login-btn" data-login="pm@example.com" data-pass="Teacher@12345" title="Pankaj Mishra - Practice Lab">
+                                <i class="bi bi-person-workspace me-1"></i>PM <small class="opacity-75">(Practice)</small>
+                            </button>
+                        </div>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center mb-1 small">
-                        <span class="badge bg-secondary text-uppercase">Teacher (HBT)</span>
-                        <code class="user-select-all">hbt@example.com</code> / <code class="user-select-all">Teacher@12345</code>
+
+                    <!-- Sample Students -->
+                    <div>
+                        <div class="text-uppercase text-muted fw-semibold mb-1" style="font-size: 0.68rem;">Students</div>
+                        <div class="row g-2">
+                            <div class="col-6">
+                                <button type="button" class="btn btn-outline-success btn-sm w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 py-2 quick-login-btn" data-login="COM-001" data-pass="Student@12345">
+                                    <i class="bi bi-mortarboard-fill"></i>
+                                    <span>COM-001 (Rahul)</span>
+                                </button>
+                            </div>
+                            <div class="col-6">
+                                <button type="button" class="btn btn-outline-success btn-sm w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 py-2 quick-login-btn" data-login="COM-002" data-pass="Student@12345">
+                                    <i class="bi bi-mortarboard-fill"></i>
+                                    <span>COM-002 (Aman)</span>
+                                </button>
+                            </div>
+                        </div>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center small">
-                        <span class="badge bg-success text-uppercase">Student (Rahul)</span>
-                        <code class="user-select-all">COM-001</code> / <code class="user-select-all">Student@12345</code>
-                    </div>
-                    <div class="text-muted mt-2 pt-2 border-top" style="font-size: 0.72rem;">
-                        <i class="bi bi-info-circle me-1"></i> All students can sign in using their <b>Roll Number</b> or registered email with password <code>Student@12345</code>.
+
+                    <!-- Hint for Other / Newly Added Students -->
+                    <div class="text-muted mt-2 pt-2 border-top" style="font-size: 0.74rem;">
+                        <i class="bi bi-info-circle-fill text-primary me-1"></i>
+                        <b>Other &amp; Newly Added Students:</b> Enter your Roll Number (e.g. <code>COM-003</code> to <code>COM-015</code> or your newly created Roll No.) or Email above with default password <code>Student@12345</code>.
                     </div>
                 </div>
             </div>
@@ -94,4 +148,21 @@
         </div>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const loginForm = document.getElementById('loginForm');
+    const loginInput = document.getElementById('login_id');
+    const passInput = document.getElementById('password');
+    document.querySelectorAll('.quick-login-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            loginInput.value = this.getAttribute('data-login');
+            passInput.value = this.getAttribute('data-pass');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Signing in...';
+            loginForm.submit();
+        });
+    });
+});
+</script>
 {% endblock %}

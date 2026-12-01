@@ -32,17 +32,17 @@ def check_teacher_marking_window(batch_id, subject_id, session_date, user):
     if user.is_admin or user.is_hod:
         return True, "Authorized (Administrator / HOD)"
 
-    # 1. Check if unlocked by Admin/HOD
-    if AttendanceUnlock.is_slot_unlocked(batch_id, subject_id, session_date):
-        return True, "Session unlocked by Administrator"
-
-    # 2. Subject Assignment Check: Is teacher assigned to this subject?
+    # 1. Subject Assignment Check FIRST: Is teacher assigned to this subject?
     is_assigned = (
         BatchSubject.query.filter_by(batch_id=batch_id, subject_id=subject_id, teacher_id=user.id).first() is not None
         or Timetable.query.filter_by(batch_id=batch_id, subject_id=subject_id, teacher_id=user.id).first() is not None
     )
     if not is_assigned:
         return False, "Access Denied: You are not authorized to mark attendance for this subject."
+
+    # 2. Check if unlocked by Admin/HOD (allows past/range dates & outside lecture hour for assigned teacher)
+    if AttendanceUnlock.is_slot_unlocked(batch_id, subject_id, session_date):
+        return True, "Session unlocked by Administrator"
 
     # 3. Date check: Must be today's date (IST)
     now_ist = get_ist_now()
@@ -233,6 +233,36 @@ def mark():
         flash(f"Attendance marked successfully for {selected_batch.batch_name}! (Present: {present_count}, Absent: {absent_count}, Leave: {leave_count})", 'success')
         return redirect(url_for('attendance.history', batch_id=selected_batch_id, subject_id=selected_subject_id, start_date=selected_date_str, end_date=selected_date_str))
 
+    active_unlock_groups = []
+    if current_user.is_admin or current_user.is_hod:
+        active_rows = AttendanceUnlock.query.filter_by(is_active=True).order_by(AttendanceUnlock.session_date.asc()).all()
+        grouped = {}
+        for u in active_rows:
+            key = (u.batch_id, u.subject_id)
+            if key not in grouped:
+                grouped[key] = {
+                    'batch': u.batch,
+                    'subject': u.subject,
+                    'min_date': u.session_date,
+                    'max_date': u.session_date,
+                    'days_count': 1,
+                    'unlocked_by': u.unlocked_by.full_name if u.unlocked_by else 'Admin/HOD',
+                    'reason': u.reason
+                }
+            else:
+                g = grouped[key]
+                if u.session_date < g['min_date']:
+                    g['min_date'] = u.session_date
+                if u.session_date > g['max_date']:
+                    g['max_date'] = u.session_date
+                g['days_count'] += 1
+                if u.reason:
+                    g['reason'] = u.reason
+        active_unlock_groups = sorted(
+            grouped.values(),
+            key=lambda x: (x['batch'].batch_code if x['batch'] else '', x['subject'].subject_code if x['subject'] else '')
+        )
+
     return render_template(
         'attendance/mark.html',
         batches=batches,
@@ -246,7 +276,8 @@ def mark():
         today_str=today_str,
         is_marking_allowed=is_marking_allowed,
         lock_reason=lock_reason,
-        is_unlocked=is_unlocked
+        is_unlocked=is_unlocked,
+        active_unlock_groups=active_unlock_groups
     )
 
 
@@ -381,6 +412,125 @@ def toggle_unlock():
             flash('Attendance session locked for the teacher.', 'info')
 
     return redirect(request.referrer or url_for('attendance.mark', batch_id=batch_id, subject_id=subject_id, session_date=session_date_str))
+
+
+@attendance_bp.route('/bulk-unlock', methods=['POST'])
+@teacher_or_admin_required
+def bulk_unlock():
+    """Allow Admin or HOD to unlock/lock 1 day or a multi-date range for a single subject or all subjects."""
+    if not (current_user.is_admin or current_user.is_hod):
+        flash('Unauthorized: Only Admin or HOD can manage teacher attendance unlock windows.', 'danger')
+        abort(403)
+
+    action = request.form.get('action', 'unlock').strip()
+
+    if action == 'lock_all':
+        locked_count = AttendanceUnlock.query.filter_by(is_active=True).update({'is_active': False})
+        db.session.commit()
+        log_action('LOCK_ALL_ATTENDANCE', 'ATTENDANCE', None, None, f"Locked {locked_count} active unlock slot(s)")
+        flash(f'Locked all {locked_count} active unlock slot(s). Teachers now follow timetable schedule only.', 'info')
+        return redirect(request.referrer or url_for('attendance.mark'))
+
+    batch_id = request.form.get('batch_id', type=int)
+    subject_val = request.form.get('subject_id', 'all').strip()
+    start_date_str = request.form.get('start_date', '').strip()
+    end_date_str = request.form.get('end_date', '').strip() or start_date_str
+    reason = request.form.get('reason', '').strip() or None
+
+    if not batch_id or not start_date_str:
+        flash('Please select a Batch and From Date.', 'warning')
+        return redirect(request.referrer or url_for('attendance.mark'))
+
+    batch = Batch.query.get_or_404(batch_id)
+
+    try:
+        start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
+        end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
+    except ValueError:
+        flash('Invalid date format provided.', 'danger')
+        return redirect(request.referrer or url_for('attendance.mark'))
+
+    if start_date > end_date:
+        flash('From Date cannot be later than To Date.', 'warning')
+        return redirect(request.referrer or url_for('attendance.mark', batch_id=batch_id))
+
+    num_days = (end_date - start_date).days + 1
+    if num_days > 62:
+        flash('Please select a date range of at most 62 days at a time.', 'warning')
+        return redirect(request.referrer or url_for('attendance.mark', batch_id=batch_id))
+
+    if subject_val == 'all':
+        batch_subjs = BatchSubject.query.filter_by(batch_id=batch_id).all()
+        target_subj_ids = [bs.subject_id for bs in batch_subjs if bs.subject and bs.subject.status == 'Active']
+        if not target_subj_ids:
+            target_subj_ids = [s.id for s in Subject.query.filter_by(status='Active').all()]
+        subject_label = "All Subjects"
+        redirect_subject_id = None
+    else:
+        try:
+            subj_id_int = int(subject_val)
+        except ValueError:
+            flash('Invalid subject selection.', 'danger')
+            return redirect(request.referrer or url_for('attendance.mark', batch_id=batch_id))
+        subj = Subject.query.get_or_404(subj_id_int)
+        target_subj_ids = [subj.id]
+        subject_label = f"{subj.subject_code} ({subj.subject_name})"
+        redirect_subject_id = subj.id
+
+    if not target_subj_ids:
+        flash('No active subjects found for this batch.', 'warning')
+        return redirect(request.referrer or url_for('attendance.mark', batch_id=batch_id))
+
+    existing_rows = AttendanceUnlock.query.filter(
+        AttendanceUnlock.batch_id == batch_id,
+        AttendanceUnlock.subject_id.in_(target_subj_ids),
+        AttendanceUnlock.session_date >= start_date,
+        AttendanceUnlock.session_date <= end_date
+    ).all()
+    existing_map = {(row.subject_id, row.session_date): row for row in existing_rows}
+
+    affected = 0
+    for day_offset in range(num_days):
+        cur_date = start_date + timedelta(days=day_offset)
+        for sid in target_subj_ids:
+            row = existing_map.get((sid, cur_date))
+            if action == 'unlock':
+                if row:
+                    row.is_active = True
+                    row.unlocked_by_id = current_user.id
+                    if reason:
+                        row.reason = reason
+                else:
+                    db.session.add(AttendanceUnlock(
+                        batch_id=batch_id,
+                        subject_id=sid,
+                        session_date=cur_date,
+                        unlocked_by_id=current_user.id,
+                        reason=reason,
+                        is_active=True
+                    ))
+                affected += 1
+            elif action == 'lock':
+                if row and row.is_active:
+                    row.is_active = False
+                    affected += 1
+
+    db.session.commit()
+
+    date_label = (
+        start_date.strftime('%d-%m-%Y')
+        if start_date == end_date
+        else f"{start_date.strftime('%d-%m-%Y')} to {end_date.strftime('%d-%m-%Y')} ({num_days} days)"
+    )
+
+    if action == 'unlock':
+        log_action('BULK_UNLOCK_ATTENDANCE', 'ATTENDANCE', None, None, f"Unlocked {batch.batch_code} | {subject_label} | {date_label} | {affected} slots")
+        flash(f'Unlocked {subject_label} in {batch.batch_code} for {date_label}! Teachers can now mark or edit their assigned subject attendance.', 'success')
+    else:
+        log_action('BULK_LOCK_ATTENDANCE', 'ATTENDANCE', None, None, f"Locked {batch.batch_code} | {subject_label} | {date_label} | {affected} slots")
+        flash(f'Locked {subject_label} in {batch.batch_code} for {date_label} ({affected} slot(s) closed).', 'info')
+
+    return redirect(url_for('attendance.mark', batch_id=batch_id, subject_id=redirect_subject_id, session_date=start_date_str))
 
 
 # ==========================================
