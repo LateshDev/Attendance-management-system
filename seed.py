@@ -32,7 +32,18 @@ def seed(target_app=None):
         from app.models import auto_migrate_schema
         auto_migrate_schema()
 
-        print("Ensuring all database tables exist...")
+        try:
+            if (
+                Setting.get_value('seed_v3_com15_timetable') == 'done'
+                and Batch.query.filter_by(batch_code='BTECH-CSE-3C', status='Active').first()
+                and Student.query.filter_by(status='Active').count() >= 15
+            ):
+                print("Database already synced with timetable teachers and 15 COM students.", flush=True)
+                return
+        except Exception:
+            db.session.rollback()
+
+        print("Ensuring all database tables exist...", flush=True)
         db.create_all()
 
         # -------------------------------------------------------------
@@ -362,7 +373,7 @@ def seed(target_app=None):
                 db.session.delete(old_st)
                 db.session.flush()
                 if old_uid:
-                    old_user = User.query.get(old_uid)
+                    old_user = db.session.get(User, old_uid)
                     if old_user and old_user.is_student:
                         _delete_user_safely(old_user, admin_user.id)
 
@@ -412,12 +423,14 @@ def seed(target_app=None):
                 bs.roll_number_in_batch = roll
 
             # Ensure active linked student user account with roll-number username
+            had_user = bool(st.user_id and st.user)
             u_acc = st.ensure_user_account('Student@12345')
             u_acc.username = roll.lower()
             u_acc.email = semail.lower()
             u_acc.full_name = sname
             u_acc.is_active = True
-            u_acc.set_password('Student@12345')
+            if had_user and not u_acc.password_hash:
+                u_acc.set_password('Student@12345')
 
             enrolled_students.append(st)
 
@@ -480,7 +493,8 @@ def seed(target_app=None):
 
             db.session.commit()
 
-        print("Database seeding completed with timetable teachers and 15 COM students!")
+        Setting.set_value('seed_v3_com15_timetable', 'done', 'Synced timetable teachers and 15 COM students')
+        print("Database seeding completed with timetable teachers and 15 COM students!", flush=True)
 
     if target_app:
         with target_app.app_context():
@@ -490,13 +504,14 @@ def seed(target_app=None):
 
 
 if __name__ == '__main__':
-    from app import create_app
     import os
+    os.environ['SKIP_AUTO_INIT'] = '1'
+    from app import create_app
     config_name = os.environ.get('FLASK_CONFIG') or ('production' if os.environ.get('DATABASE_URL') else 'development')
     standalone_app = create_app(config_name)
     try:
         seed(standalone_app)
     except Exception as e:
-        print("Warning: seed encountered an issue but continuing:", e)
+        print("Warning: seed encountered an issue but continuing:", e, flush=True)
         import traceback
         traceback.print_exc()

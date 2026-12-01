@@ -104,27 +104,33 @@ def create_app(config_name='default'):
     app.register_blueprint(timetable_bp, url_prefix='/timetable')
 
     # Automatically ensure database tables and official timetable seed exist
-    if not app.config.get('TESTING'):
+    if not app.config.get('TESTING') and os.environ.get('SKIP_AUTO_INIT') != '1':
         with app.app_context():
             try:
-                from app.models import auto_migrate_schema
-                auto_migrate_schema()
-                db.create_all()
-                from app.models import User, Batch, Student, Setting
-                needs_seed = (
-                    not User.query.filter_by(email='admin@example.com').first()
-                    or not Batch.query.filter_by(batch_code='BTECH-CSE-3C').first()
-                    or Student.query.count() == 0
-                    or Setting.get_value('seed_v3_com15_timetable') != 'done'
-                )
-                if needs_seed:
-                    import seed
-                    seed.seed()
-                    Setting.set_value('seed_v3_com15_timetable', 'done', 'Synced timetable teachers and 15 COM students')
-                from app.models import sync_all_student_accounts
-                sync_all_student_accounts()
+                from app.models import Setting
+                already_synced = False
+                try:
+                    already_synced = (Setting.get_value('seed_v3_com15_timetable') == 'done')
+                except Exception:
+                    db.session.rollback()
+                    already_synced = False
+
+                if not already_synced:
+                    from app.models import auto_migrate_schema, User, Batch, Student, sync_all_student_accounts
+                    auto_migrate_schema()
+                    db.create_all()
+                    needs_seed = (
+                        not User.query.filter_by(email='admin@example.com').first()
+                        or not Batch.query.filter_by(batch_code='BTECH-CSE-3C').first()
+                        or Student.query.count() == 0
+                        or Setting.get_value('seed_v3_com15_timetable') != 'done'
+                    )
+                    if needs_seed:
+                        import seed
+                        seed.seed()
+                    sync_all_student_accounts()
             except Exception as e:
-                print("Auto-init/seed warning:", e)
+                print("Auto-init/seed warning:", e, flush=True)
 
     # Error Handlers
     @app.errorhandler(403)

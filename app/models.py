@@ -615,6 +615,23 @@ def auto_migrate_schema():
     print(f"Auto-migration: Starting schema migration pass for dialect '{dialect}'...")
 
     if dialect == 'postgresql':
+        try:
+            with db.engine.connect() as conn:
+                has_unlocks = conn.execute(text(
+                    "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'attendance_unlocks')"
+                )).scalar()
+                has_user_id = conn.execute(text(
+                    "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name = 'user_id')"
+                )).scalar()
+                has_initials = conn.execute(text(
+                    "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'initials')"
+                )).scalar()
+                if has_unlocks and has_user_id and has_initials:
+                    print("Auto-migration: Schema already up to date (PostgreSQL).", flush=True)
+                    return
+        except Exception as check_err:
+            print("Auto-migration quick check notice:", check_err, flush=True)
+
         pg_statements = [
             ("users.initials", "ALTER TABLE users ADD COLUMN IF NOT EXISTS initials VARCHAR(10);"),
             ("users.ix_users_initials", "CREATE INDEX IF NOT EXISTS ix_users_initials ON users (initials);"),

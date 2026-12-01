@@ -19,6 +19,10 @@ class Config:
         
     SQLALCHEMY_DATABASE_URI = db_url or f"sqlite:///{os.path.join(instance_dir, 'attendance.db')}"
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    SQLALCHEMY_ENGINE_OPTIONS = (
+        {"pool_pre_ping": True, "pool_recycle": 280}
+        if db_url else {}
+    )
     
     # Upload folder
     UPLOAD_FOLDER = os.path.join(instance_dir, 'uploads')
@@ -42,6 +46,7 @@ class DevelopmentConfig(Config):
 class TestingConfig(Config):
     TESTING = True
     SQLALCHEMY_DATABASE_URI = 'sqlite:///:memory:'
+    SQLALCHEMY_ENGINE_OPTIONS = {}
     WTF_CSRF_ENABLED = False
     SERVER_NAME = 'localhost.localdomain'
 
