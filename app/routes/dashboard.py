@@ -141,8 +141,12 @@ def index():
     # Pending substitute lectures assigned to this teacher
     pending_substitutes = []
     if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        from app.routes.substitute import check_substitute_marking_window
         assigned_subs = SubstituteSession.query.filter_by(substitute_teacher_id=current_user.id).order_by(SubstituteSession.session_date.desc()).all()
-        pending_substitutes = [s for s in assigned_subs if not s.is_marked]
+        for s in assigned_subs:
+            if not s.is_marked:
+                allowed, reason = check_substitute_marking_window(s, current_user)
+                pending_substitutes.append({'session': s, 'allowed': allowed, 'reason': reason})
 
     return render_template(
         'dashboard.html',

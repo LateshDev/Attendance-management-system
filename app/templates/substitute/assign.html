@@ -7,7 +7,9 @@
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
         <h4 class="fw-bold mb-0">Assign Substitute Teacher</h4>
-        <p class="text-muted small mb-0">Assign an available faculty member to cover an absent teacher's lecture. The assigned teacher will mark proxy attendance from their login (excluded from student %).</p>
+        <p class="text-muted small mb-0">
+            Assigned teacher can mark proxy attendance <b>only during the scheduled slot time</b> on that date unless unlocked by HOD/Admin (excluded from student %).
+        </p>
     </div>
     <a href="{{ url_for('substitute.index') }}" class="btn btn-outline-secondary">
         <i class="bi bi-arrow-left me-1"></i> Back
@@ -35,11 +37,21 @@
 
             <div class="col-md-3">
                 <label class="form-label fw-semibold small text-muted">Period / Time Slot *</label>
-                <select name="period_slot" class="form-select" required>
+                <select name="period_slot" id="periodSlotSelect" class="form-select" required>
                     {% for p in period_slots %}
                     <option value="{{ p }}">{{ p }}</option>
                     {% endfor %}
                 </select>
+            </div>
+
+            <!-- Custom Time Range (shown when Extra / Substitute Slot is chosen) -->
+            <div class="col-md-3 d-none custom-time-group">
+                <label class="form-label fw-semibold small text-muted">Custom Start Time</label>
+                <input type="time" name="start_time" class="form-control">
+            </div>
+            <div class="col-md-3 d-none custom-time-group">
+                <label class="form-label fw-semibold small text-muted">Custom End Time</label>
+                <input type="time" name="end_time" class="form-control">
             </div>
 
             <div class="col-md-4">
@@ -72,21 +84,45 @@
                 </select>
             </div>
 
-            <div class="col-12">
+            <div class="col-md-8">
                 <label class="form-label fw-semibold small text-muted">Notes / Topic Instruction (Optional)</label>
                 <input type="text" name="topic_notes" class="form-control" placeholder="e.g. Cover Period 2 revision class in place of absent faculty">
             </div>
 
+            <div class="col-md-4 d-flex align-items-end">
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" name="is_unlocked" value="1" id="unlockNowSwitch">
+                    <label class="form-check-label small fw-semibold text-dark" for="unlockNowSwitch">
+                        Unlock immediately (allow marking anytime)
+                    </label>
+                </div>
+            </div>
+
             <div class="col-12 d-flex justify-content-between align-items-center pt-3 border-top">
                 <span class="small text-muted">
-                    <i class="bi bi-info-circle-fill text-info me-1"></i>
-                    Substitute lecture attendance will <b>NOT count</b> toward student overall or subject attendance %.
+                    <i class="bi bi-lock-fill text-secondary me-1"></i>
+                    By default, teacher can mark/re-edit <b>only during the scheduled slot time</b> unless unlocked. Substitute attendance does <b>NOT count</b> in student %.
                 </span>
-                <button type="submit" class="btn btn-primary fw-semibold px-4">
+                <button type="submit" class="btn btn-primary fw-semibold px-4 text-nowrap">
                     <i class="bi bi-person-check-fill me-1"></i> Assign Substitute Teacher
                 </button>
             </div>
         </form>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const slotSelect = document.getElementById('periodSlotSelect');
+    const customGroups = document.querySelectorAll('.custom-time-group');
+    function toggleCustomTime() {
+        const isExtra = slotSelect && slotSelect.value.indexOf('Extra') !== -1;
+        customGroups.forEach(el => el.classList.toggle('d-none', !isExtra));
+    }
+    if (slotSelect) {
+        slotSelect.addEventListener('change', toggleCustomTime);
+        toggleCustomTime();
+    }
+});
+</script>
 {% endblock %}

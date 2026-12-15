@@ -14,14 +14,31 @@
         <p class="text-muted small mb-0">
             Date: <b>{{ sub_session.session_date.strftime('%d-%m-%Y') }}</b>
             | Slot: <b>{{ sub_session.period_slot or 'Substitute Slot' }}</b>
+            {% if sub_session.start_time and sub_session.end_time %}
+                ({{ sub_session.start_time.strftime('%I:%M %p') }} - {{ sub_session.end_time.strftime('%I:%M %p') }})
+            {% endif %}
             {% if sub_session.subject %} | Subject: <b>{{ sub_session.subject.subject_name }}</b>{% endif %}
         </p>
     </div>
     <div class="d-flex gap-2 flex-wrap">
+        {% if is_marking_allowed %}
         <a href="{{ url_for('substitute.edit', sub_id=sub_session.id) }}" class="btn btn-warning">
             <i class="bi bi-pencil me-1"></i> Edit Record
         </a>
+        {% else %}
+        <button type="button" class="btn btn-outline-secondary" disabled title="{{ lock_reason }}">
+            <i class="bi bi-lock-fill me-1"></i> Editing Locked
+        </button>
+        {% endif %}
         {% if current_user.is_admin or current_user.is_hod %}
+        <form method="POST" action="{{ url_for('substitute.toggle_unlock', sub_id=sub_session.id) }}" class="d-inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="{{ 'lock' if sub_session.is_unlocked else 'unlock' }}">
+            <button type="submit" class="btn {% if sub_session.is_unlocked %}btn-outline-info text-dark{% else %}btn-outline-success{% endif %}">
+                <i class="bi {% if sub_session.is_unlocked %}bi-lock-fill{% else %}bi-unlock-fill{% endif %} me-1"></i>
+                {{ 'Lock Session' if sub_session.is_unlocked else 'Unlock for Teacher' }}
+            </button>
+        </form>
         <form method="POST" action="{{ url_for('substitute.delete', sub_id=sub_session.id) }}" class="d-inline" onsubmit="return confirm('Permanently delete this substitute lecture record?');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-outline-danger">
@@ -34,6 +51,18 @@
         </a>
     </div>
 </div>
+
+{% if sub_session.is_unlocked %}
+<div class="alert alert-success border-success shadow-sm p-3 mb-4 rounded-3 d-flex align-items-center gap-2 small">
+    <i class="bi bi-unlock-fill fs-5 text-success"></i>
+    <span><b>Unlocked for Teacher:</b> HOD / Admin has granted permission to edit this substitute attendance outside scheduled slot hours.</span>
+</div>
+{% elif not is_marking_allowed %}
+<div class="alert alert-secondary border shadow-sm p-3 mb-4 rounded-3 d-flex align-items-center gap-2 small">
+    <i class="bi bi-lock-fill fs-5 text-secondary"></i>
+    <span>{{ lock_reason }}</span>
+</div>
+{% endif %}
 
 <!-- Faculty Info & Notice -->
 <div class="card border-0 shadow-sm mb-4">

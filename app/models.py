@@ -488,10 +488,13 @@ class SubstituteSession(db.Model):
     subject_id = db.Column(db.Integer, db.ForeignKey('subjects.id', ondelete='SET NULL'), nullable=True, index=True)
     session_date = db.Column(db.Date, nullable=False, index=True)
     period_slot = db.Column(db.String(60), nullable=True)
+    start_time = db.Column(db.Time, nullable=True)
+    end_time = db.Column(db.Time, nullable=True)
     absent_teacher_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     substitute_teacher_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     marked_by_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     topic_notes = db.Column(db.String(255), nullable=True)
+    is_unlocked = db.Column(db.Boolean, default=False, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -699,7 +702,10 @@ def auto_migrate_schema():
                 has_substitute = conn.execute(text(
                     "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'substitute_sessions')"
                 )).scalar()
-                if has_unlocks and has_user_id and has_initials and has_substitute:
+                has_sub_unlocked = conn.execute(text(
+                    "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'substitute_sessions' AND column_name = 'is_unlocked')"
+                )).scalar()
+                if has_unlocks and has_user_id and has_initials and has_substitute and has_sub_unlocked:
                     print("Auto-migration: Schema already up to date (PostgreSQL).", flush=True)
                     return
         except Exception as check_err:
@@ -755,10 +761,13 @@ def auto_migrate_schema():
                     subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
                     session_date DATE NOT NULL,
                     period_slot VARCHAR(60),
+                    start_time TIME,
+                    end_time TIME,
                     absent_teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
                     substitute_teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
                     marked_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
                     topic_notes VARCHAR(255),
+                    is_unlocked BOOLEAN DEFAULT FALSE NOT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
@@ -776,6 +785,9 @@ def auto_migrate_schema():
                 CREATE INDEX IF NOT EXISTS ix_substitute_records_session ON substitute_records (substitute_session_id);
                 CREATE INDEX IF NOT EXISTS ix_substitute_records_student ON substitute_records (student_id);
             """),
+            ("substitute_sessions.start_time", "ALTER TABLE substitute_sessions ADD COLUMN IF NOT EXISTS start_time TIME;"),
+            ("substitute_sessions.end_time", "ALTER TABLE substitute_sessions ADD COLUMN IF NOT EXISTS end_time TIME;"),
+            ("substitute_sessions.is_unlocked", "ALTER TABLE substitute_sessions ADD COLUMN IF NOT EXISTS is_unlocked BOOLEAN DEFAULT FALSE NOT NULL;"),
         ]
 
         for desc, stmt in pg_statements:
@@ -809,10 +821,13 @@ def auto_migrate_schema():
                         subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
                         session_date DATE NOT NULL,
                         period_slot VARCHAR(60),
+                        start_time TIME,
+                        end_time TIME,
                         absent_teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
                         substitute_teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
                         marked_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
                         topic_notes VARCHAR(255),
+                        is_unlocked BOOLEAN DEFAULT 0 NOT NULL,
                         created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
                         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
                     );
@@ -844,6 +859,9 @@ def auto_migrate_schema():
             ("leave_requests", "review_notes", "VARCHAR(255)"),
             ("attendance_sessions", "remarks", "VARCHAR(255)"),
             ("attendance_records", "remarks", "VARCHAR(255)"),
+            ("substitute_sessions", "start_time", "TIME"),
+            ("substitute_sessions", "end_time", "TIME"),
+            ("substitute_sessions", "is_unlocked", "BOOLEAN DEFAULT 0 NOT NULL"),
         ]
 
         for table, col, col_type in sqlite_columns:

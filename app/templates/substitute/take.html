@@ -11,16 +11,49 @@
             <b>Assigned Substitute Lecture:</b>
             Batch <b>{{ sub_session.batch.batch_code }}</b> &bull; Date: <b>{{ sub_session.session_date.strftime('%d-%m-%Y') }}</b>
             &bull; {{ sub_session.period_slot or 'Substitute Slot' }}
+            {% if sub_session.start_time and sub_session.end_time %}
+                ({{ sub_session.start_time.strftime('%I:%M %p') }} - {{ sub_session.end_time.strftime('%I:%M %p') }})
+            {% endif %}
             {% if sub_session.absent_teacher %} &bull; Covering for <b>{{ sub_session.absent_teacher.full_name }}</b>{% endif %}
             <div class="text-muted">Proxy record only — <b>does NOT count</b> in students' overall or subject attendance percentages.</div>
         </div>
     </div>
-    <a href="{{ url_for('substitute.index') }}" class="btn btn-sm btn-outline-dark fw-semibold">
-        <i class="bi bi-arrow-left me-1"></i> Back
-    </a>
+    <div class="d-flex gap-2 align-items-center">
+        {% if current_user.is_admin or current_user.is_hod %}
+        <form method="POST" action="{{ url_for('substitute.toggle_unlock', sub_id=sub_session.id) }}" class="d-inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="{{ 'lock' if sub_session.is_unlocked else 'unlock' }}">
+            <button type="submit" class="btn btn-sm {% if sub_session.is_unlocked %}btn-outline-danger{% else %}btn-success{% endif %} fw-semibold">
+                <i class="bi {% if sub_session.is_unlocked %}bi-lock-fill{% else %}bi-unlock-fill{% endif %} me-1"></i>
+                {{ 'Lock to Slot Time' if sub_session.is_unlocked else 'Unlock for Teacher' }}
+            </button>
+        </form>
+        {% endif %}
+        <a href="{{ url_for('substitute.index') }}" class="btn btn-sm btn-outline-dark fw-semibold">
+            <i class="bi bi-arrow-left me-1"></i> Back
+        </a>
+    </div>
 </div>
 
-{% if students_data %}
+{% if sub_session.is_unlocked %}
+<div class="alert alert-success border-success shadow-sm p-3 mb-4 rounded-3 d-flex align-items-center gap-2">
+    <i class="bi bi-unlock-fill fs-4 text-success"></i>
+    <div>
+        <h6 class="fw-bold mb-0 text-success">Unlocked by HOD / Administrator</h6>
+        <small class="text-muted">Teacher permission is enabled for this substitute lecture outside the scheduled slot window.</small>
+    </div>
+</div>
+{% endif %}
+
+{% if not is_marking_allowed %}
+<div class="alert alert-danger border-danger shadow-sm p-4 mb-4 rounded-4" role="alert">
+    <div class="d-flex align-items-center gap-2 mb-2">
+        <i class="bi bi-lock-fill fs-3 text-danger"></i>
+        <h5 class="alert-heading fw-bold mb-0 text-danger">Substitute Lecture Marking Locked</h5>
+    </div>
+    <p class="mb-0 text-dark">{{ lock_reason }}</p>
+</div>
+{% elif students_data %}
 <form method="POST" action="{{ url_for('substitute.take', sub_id=sub_session.id) }}" id="attendanceForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
 

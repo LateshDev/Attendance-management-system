@@ -26,11 +26,19 @@
             <div class="row g-3 mb-4">
                 <div class="col-md-3">
                     <label class="form-label fw-semibold small text-muted">Period Slot</label>
-                    <select name="period_slot" class="form-select">
+                    <select name="period_slot" id="periodSlotSelect" class="form-select">
                         {% for p in period_slots %}
                         <option value="{{ p }}" {% if sub_session.period_slot == p %}selected{% endif %}>{{ p }}</option>
                         {% endfor %}
                     </select>
+                </div>
+                <div class="col-md-3 d-none custom-time-group">
+                    <label class="form-label fw-semibold small text-muted">Custom Start Time</label>
+                    <input type="time" name="start_time" value="{{ sub_session.start_time.strftime('%H:%M') if sub_session.start_time else '' }}" class="form-control">
+                </div>
+                <div class="col-md-3 d-none custom-time-group">
+                    <label class="form-label fw-semibold small text-muted">Custom End Time</label>
+                    <input type="time" name="end_time" value="{{ sub_session.end_time.strftime('%H:%M') if sub_session.end_time else '' }}" class="form-control">
                 </div>
                 <div class="col-md-3">
                     <label class="form-label fw-semibold small text-muted">Subject (Optional)</label>
@@ -112,4 +120,19 @@
         </form>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const slotSelect = document.getElementById('periodSlotSelect');
+    const customGroups = document.querySelectorAll('.custom-time-group');
+    function toggleCustomTime() {
+        const isExtra = slotSelect && slotSelect.value.indexOf('Extra') !== -1;
+        customGroups.forEach(el => el.classList.toggle('d-none', !isExtra));
+    }
+    if (slotSelect) {
+        slotSelect.addEventListener('change', toggleCustomTime);
+        toggleCustomTime();
+    }
+});
+</script>
 {% endblock %}

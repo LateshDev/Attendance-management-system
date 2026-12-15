@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, time
 from flask import Blueprint, render_template, redirect, url_for, flash, request, abort
 from flask_login import current_user
 
@@ -12,14 +12,30 @@ from app.utils.audit import log_action
 
 substitute_bp = Blueprint('substitute', __name__)
 
-PERIOD_SLOTS = [
-    "Period 1 (09:00 - 10:00 AM)",
-    "Period 2 (10:00 - 11:00 AM)",
-    "Period 3 (11:20 - 12:20 PM)",
-    "Period 4 (12:20 - 01:20 PM)",
-    "Period 5 (02:00 - 03:00 PM)",
-    "Extra / Substitute Slot",
-]
+PERIOD_TIME_RANGES = {
+    "Period 1 (09:00 - 10:00 AM)": (time(9, 0), time(10, 0)),
+    "Period 2 (10:00 - 11:00 AM)": (time(10, 0), time(11, 0)),
+    "Period 3 (11:20 - 12:20 PM)": (time(11, 20), time(12, 20)),
+    "Period 4 (12:20 - 01:20 PM)": (time(12, 20), time(13, 20)),
+    "Period 5 (02:00 - 03:00 PM)": (time(14, 0), time(15, 0)),
+}
+
+PERIOD_SLOTS = list(PERIOD_TIME_RANGES.keys()) + ["Extra / Substitute Slot"]
+
+
+def _resolve_slot_times(period_slot, start_time_str='', end_time_str=''):
+    """Determine start_time and end_time from standard period slots or custom HH:MM inputs."""
+    if period_slot in PERIOD_TIME_RANGES:
+        return PERIOD_TIME_RANGES[period_slot]
+    if start_time_str and end_time_str:
+        try:
+            st = datetime.strptime(start_time_str.strip(), '%H:%M').time()
+            et = datetime.strptime(end_time_str.strip(), '%H:%M').time()
+            if st < et:
+                return st, et
+        except ValueError:
+            pass
+    return None, None
 
 
 def _can_access_substitute(sub_sess, user):
@@ -29,6 +45,60 @@ def _can_access_substitute(sub_sess, user):
     if user.is_teacher and sub_sess.substitute_teacher_id == user.id:
         return True
     return False
+
+
+def check_substitute_marking_window(sub_sess, user):
+    """
+    Enforce strict time-window & HOD/Admin unlock control on substitute lectures.
+    Teachers can mark/edit ONLY during the scheduled date & slot time unless unlocked by HOD/Admin.
+    """
+    if user.is_admin or user.is_hod:
+        return True, "Authorized (Administrator / HOD)"
+
+    if not (user.is_teacher and sub_sess.substitute_teacher_id == user.id):
+        return False, "Access Denied: You are not assigned to this substitute lecture."
+
+    if sub_sess.is_unlocked:
+        return True, "Unlocked by HOD / Administrator"
+
+    now_ist = get_ist_now()
+    today = now_ist.date()
+
+    if sub_sess.session_date < today:
+        return False, (
+            f"Substitute lecture date ({sub_sess.session_date.strftime('%d-%m-%Y')}) has passed and is locked. "
+            "Ask HOD or Admin to unlock this session."
+        )
+    if sub_sess.session_date > today:
+        return False, (
+            f"Substitute lecture is scheduled for {sub_sess.session_date.strftime('%d-%m-%Y')}. "
+            "Attendance cannot be marked before the scheduled lecture time unless unlocked by HOD or Admin."
+        )
+
+    st_time = sub_sess.start_time
+    et_time = sub_sess.end_time
+    if not st_time or not et_time:
+        st_time, et_time = PERIOD_TIME_RANGES.get(sub_sess.period_slot, (None, None))
+
+    if not st_time or not et_time:
+        return False, (
+            "No scheduled time window is set for this slot. Ask HOD or Admin to unlock this substitute lecture or set its time."
+        )
+
+    now_time = now_ist.time()
+    time_str = f"{st_time.strftime('%I:%M %p')} - {et_time.strftime('%I:%M %p')}"
+    if st_time <= now_time <= et_time:
+        return True, f"Active Slot ({time_str})"
+    elif now_time < st_time:
+        return False, (
+            f"Substitute lecture has not started yet. Attendance is allowed only during {sub_sess.period_slot or 'scheduled slot'} "
+            f"({time_str}), unless unlocked by HOD or Admin."
+        )
+    else:
+        return False, (
+            f"Substitute lecture time window ({time_str}) has ended and is locked. "
+            "Ask HOD or Admin to unlock this session."
+        )
 
 
 @substitute_bp.route('/')
@@ -69,12 +139,18 @@ def index():
         SubstituteSession.id.desc()
     ).paginate(page=page, per_page=15, error_out=False)
 
+    slot_window_map = {
+        s.id: check_substitute_marking_window(s, current_user)
+        for s in pagination.items
+    }
+
     batches = Batch.query.filter_by(status='Active').order_by(Batch.batch_name).all()
 
     return render_template(
         'substitute/index.html',
         pagination=pagination,
         sessions=pagination.items,
+        slot_window_map=slot_window_map,
         batches=batches,
         batch_filter=batch_filter,
         start_date_str=start_date_str,
@@ -85,7 +161,7 @@ def index():
 @substitute_bp.route('/assign', methods=['GET', 'POST'])
 @hod_or_admin_required
 def assign():
-    """Allow HOD or Admin to assign a substitute teacher (who will mark attendance themselves)."""
+    """Allow HOD or Admin to assign a substitute teacher (who will mark during slot time or when unlocked)."""
     today_str = get_ist_now().date().strftime('%Y-%m-%d')
     batches = Batch.query.filter_by(status='Active').order_by(Batch.batch_name).all()
     subjects = Subject.query.filter_by(status='Active').order_by(Subject.subject_name).all()
@@ -100,10 +176,13 @@ def assign():
         batch_id = request.form.get('batch_id', type=int)
         session_date_str = request.form.get('session_date', today_str).strip()
         period_slot = request.form.get('period_slot', '').strip() or None
+        start_time_str = request.form.get('start_time', '').strip()
+        end_time_str = request.form.get('end_time', '').strip()
         subject_id = request.form.get('subject_id', type=int) or None
         absent_teacher_id = request.form.get('absent_teacher_id', type=int) or None
         substitute_teacher_id = request.form.get('substitute_teacher_id', type=int) or None
         topic_notes = request.form.get('topic_notes', '').strip() or None
+        unlock_now = request.form.get('is_unlocked') == '1'
 
         if not batch_id or not substitute_teacher_id:
             flash('Please select a Batch and a Substitute Teacher to assign.', 'warning')
@@ -115,6 +194,7 @@ def assign():
             flash('Invalid date provided.', 'danger')
             return redirect(url_for('substitute.assign'))
 
+        st_time, et_time = _resolve_slot_times(period_slot, start_time_str, end_time_str)
         batch = Batch.query.get_or_404(batch_id)
         sub_teacher = User.query.get_or_404(substitute_teacher_id)
 
@@ -123,10 +203,13 @@ def assign():
             subject_id=subject_id,
             session_date=session_date,
             period_slot=period_slot,
+            start_time=st_time,
+            end_time=et_time,
             absent_teacher_id=absent_teacher_id,
             substitute_teacher_id=sub_teacher.id,
             marked_by_id=current_user.id,
-            topic_notes=topic_notes
+            topic_notes=topic_notes,
+            is_unlocked=unlock_now
         )
         db.session.add(sub_sess)
         db.session.commit()
@@ -136,11 +219,11 @@ def assign():
             'SUBSTITUTE',
             sub_sess.id,
             None,
-            f"Assigned {sub_teacher.full_name} as substitute for {batch.batch_code} on {session_date_str} ({period_slot})"
+            f"Assigned {sub_teacher.full_name} as substitute for {batch.batch_code} on {session_date_str} ({period_slot}) unlocked={unlock_now}"
         )
         flash(
             f"Substitute lecture assigned to {sub_teacher.full_name} for {session_date.strftime('%d-%m-%Y')} ({period_slot or 'Slot'}). "
-            "They can now log in and mark proxy attendance (excluded from student %).",
+            + ("Unlocked immediately for marking." if unlock_now else "Teacher can mark during the slot time (or once unlocked by HOD/Admin)."),
             'success'
         )
         return redirect(url_for('substitute.index'))
@@ -158,15 +241,17 @@ def assign():
 @substitute_bp.route('/<int:sub_id>/take', methods=['GET', 'POST'])
 @teacher_or_admin_required
 def take(sub_id):
-    """Allow the assigned Substitute Teacher (or HOD/Admin) to mark attendance for an assigned lecture."""
+    """Allow the assigned Substitute Teacher (during slot time or when unlocked) or HOD/Admin to mark attendance."""
     sub_sess = SubstituteSession.query.get_or_404(sub_id)
     if not _can_access_substitute(sub_sess, current_user):
         flash('Access Denied: Only the assigned substitute teacher, HOD, or Admin can mark this lecture.', 'danger')
         abort(403)
 
     if sub_sess.is_marked:
-        flash('Attendance has already been marked for this substitute lecture. You can edit it below.', 'info')
-        return redirect(url_for('substitute.edit', sub_id=sub_sess.id))
+        flash('Attendance has already been marked for this substitute lecture.', 'info')
+        return redirect(url_for('substitute.view', sub_id=sub_sess.id))
+
+    is_marking_allowed, lock_reason = check_substitute_marking_window(sub_sess, current_user)
 
     students_data = []
     for st in sub_sess.batch.get_enrolled_students():
@@ -177,6 +262,10 @@ def take(sub_id):
         })
 
     if request.method == 'POST':
+        if not is_marking_allowed:
+            flash(f"Submission Blocked: {lock_reason}", 'danger')
+            return redirect(url_for('substitute.take', sub_id=sub_sess.id))
+
         if not students_data:
             flash('No active students enrolled in this batch.', 'warning')
             return redirect(url_for('substitute.index'))
@@ -225,7 +314,13 @@ def take(sub_id):
         )
         return redirect(url_for('substitute.view', sub_id=sub_sess.id))
 
-    return render_template('substitute/take.html', sub_session=sub_sess, students_data=students_data)
+    return render_template(
+        'substitute/take.html',
+        sub_session=sub_sess,
+        students_data=students_data,
+        is_marking_allowed=is_marking_allowed,
+        lock_reason=lock_reason
+    )
 
 
 @substitute_bp.route('/mark', methods=['GET', 'POST'])
@@ -277,6 +372,9 @@ def mark():
 
         subject_id = request.form.get('subject_id', type=int) or None
         period_slot = request.form.get('period_slot', '').strip() or None
+        start_time_str = request.form.get('start_time', '').strip()
+        end_time_str = request.form.get('end_time', '').strip()
+        st_time, et_time = _resolve_slot_times(period_slot, start_time_str, end_time_str)
         absent_teacher_id = request.form.get('absent_teacher_id', type=int) or None
         substitute_teacher_id = request.form.get('substitute_teacher_id', type=int) or None
         topic_notes = request.form.get('topic_notes', '').strip() or request.form.get('session_remarks', '').strip() or None
@@ -286,6 +384,8 @@ def mark():
             subject_id=subject_id,
             session_date=session_date,
             period_slot=period_slot,
+            start_time=st_time,
+            end_time=et_time,
             absent_teacher_id=absent_teacher_id,
             substitute_teacher_id=substitute_teacher_id,
             marked_by_id=current_user.id,
@@ -359,19 +459,26 @@ def view(sub_id):
     if not sub_sess.is_marked:
         return redirect(url_for('substitute.take', sub_id=sub_sess.id))
 
+    is_marking_allowed, lock_reason = check_substitute_marking_window(sub_sess, current_user)
     records = (
         SubstituteRecord.query.filter_by(substitute_session_id=sub_sess.id)
         .join(Student)
         .order_by(Student.roll_number)
         .all()
     )
-    return render_template('substitute/view.html', sub_session=sub_sess, records=records)
+    return render_template(
+        'substitute/view.html',
+        sub_session=sub_sess,
+        records=records,
+        is_marking_allowed=is_marking_allowed,
+        lock_reason=lock_reason
+    )
 
 
 @substitute_bp.route('/<int:sub_id>/edit', methods=['GET', 'POST'])
 @teacher_or_admin_required
 def edit(sub_id):
-    """Allow assigned substitute teacher (for attendance) or HOD/Admin to edit a substitute session."""
+    """Allow assigned substitute teacher (only in slot time or when unlocked) or HOD/Admin to edit a substitute session."""
     sub_sess = SubstituteSession.query.get_or_404(sub_id)
     if not _can_access_substitute(sub_sess, current_user):
         flash('Access Denied: You are not authorized to edit this substitute lecture.', 'danger')
@@ -379,6 +486,11 @@ def edit(sub_id):
 
     if not sub_sess.is_marked:
         return redirect(url_for('substitute.take', sub_id=sub_sess.id))
+
+    allowed, lock_reason = check_substitute_marking_window(sub_sess, current_user)
+    if not allowed:
+        flash(f"Editing Locked: {lock_reason}", 'danger')
+        return redirect(url_for('substitute.view', sub_id=sub_sess.id))
 
     records = (
         SubstituteRecord.query.filter_by(substitute_session_id=sub_sess.id)
@@ -397,7 +509,15 @@ def edit(sub_id):
     if request.method == 'POST':
         if current_user.is_admin or current_user.is_hod:
             sub_sess.subject_id = request.form.get('subject_id', type=int) or None
-            sub_sess.period_slot = request.form.get('period_slot', '').strip() or None
+            period_slot = request.form.get('period_slot', '').strip() or None
+            sub_sess.period_slot = period_slot
+            st_time, et_time = _resolve_slot_times(
+                period_slot,
+                request.form.get('start_time', '').strip(),
+                request.form.get('end_time', '').strip()
+            )
+            sub_sess.start_time = st_time
+            sub_sess.end_time = et_time
             sub_sess.absent_teacher_id = request.form.get('absent_teacher_id', type=int) or None
             sub_sess.substitute_teacher_id = request.form.get('substitute_teacher_id', type=int) or None
         sub_sess.topic_notes = request.form.get('topic_notes', '').strip() or None
@@ -422,6 +542,25 @@ def edit(sub_id):
         faculty_list=faculty_list,
         period_slots=PERIOD_SLOTS
     )
+
+
+@substitute_bp.route('/<int:sub_id>/toggle-unlock', methods=['POST'])
+@hod_or_admin_required
+def toggle_unlock(sub_id):
+    """Allow HOD or Admin to unlock or lock a substitute lecture for the assigned substitute teacher."""
+    sub_sess = SubstituteSession.query.get_or_404(sub_id)
+    action = request.form.get('action', 'unlock').strip()
+    sub_sess.is_unlocked = (action == 'unlock')
+    db.session.commit()
+
+    if sub_sess.is_unlocked:
+        log_action('UNLOCK_SUBSTITUTE_LECTURE', 'SUBSTITUTE', sub_sess.id, None, f"Unlocked substitute lecture #{sub_sess.id}")
+        flash('Substitute lecture unlocked! Assigned teacher can now mark or edit attendance anytime.', 'success')
+    else:
+        log_action('LOCK_SUBSTITUTE_LECTURE', 'SUBSTITUTE', sub_sess.id, None, f"Locked substitute lecture #{sub_sess.id}")
+        flash('Substitute lecture locked back to its scheduled slot time.', 'info')
+
+    return redirect(request.referrer or url_for('substitute.index'))
 
 
 @substitute_bp.route('/<int:sub_id>/delete', methods=['POST'])

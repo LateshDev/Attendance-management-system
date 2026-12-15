@@ -494,7 +494,7 @@ def seed(target_app=None):
             db.session.commit()
 
         Setting.set_value('seed_v3_com15_timetable', 'done', 'Synced timetable teachers and 15 COM students')
-        Setting.set_value('schema_v4_substitute', 'done', 'Added substitute_sessions and substitute_records tables')
+        Setting.set_value('schema_v5_sub_lock', 'done', 'Added substitute_sessions time lock & unlock columns')
         print("Database seeding completed with timetable teachers and 15 COM students!", flush=True)
 
     if target_app:

@@ -14,7 +14,7 @@
             {% endif %}
         </h4>
         <p class="text-muted small mb-0">
-            HOD &amp; Admin assign substitute teachers; assigned teachers mark proxy attendance.
+            HOD &amp; Admin assign substitute teachers. Teachers can mark/edit only during the slot time unless unlocked.
             <span class="badge bg-warning text-dark ms-1">Excluded from Attendance %</span>
         </p>
     </div>
@@ -34,7 +34,7 @@
 <div class="alert alert-info border-0 shadow-sm d-flex align-items-center gap-2 mb-4 rounded-3 small">
     <i class="bi bi-info-circle-fill fs-5 text-info"></i>
     <div>
-        <b>Proxy Record Rule:</b> Attendance recorded here is stored separately for proxy tracking only and <b>does NOT count</b> toward students' overall or subject-wise attendance percentages.
+        <b>Proxy Record Rule:</b> Attendance recorded here is kept separately for proxy tracking and <b>does NOT count</b> toward students' attendance %. Teachers must mark during the scheduled slot time unless unlocked by HOD/Admin.
     </div>
 </div>
 
@@ -78,16 +78,20 @@
                     <th>Subject</th>
                     <th>Absent Teacher</th>
                     <th>Assigned Substitute</th>
-                    <th>Status / Attendance</th>
+                    <th>Status / Permission</th>
                     <th class="text-end pe-3">Actions</th>
                 </tr>
             </thead>
             <tbody>
                 {% for s in sessions %}
+                {% set win_ok, win_msg = slot_window_map.get(s.id, (False, '')) %}
                 <tr>
                     <td class="ps-3">
                         <div class="fw-semibold text-dark">{{ s.session_date.strftime('%d-%m-%Y') }}</div>
                         <small class="text-muted">{{ s.period_slot or 'Substitute Slot' }}</small>
+                        {% if s.start_time and s.end_time %}
+                        <div class="text-muted" style="font-size: 0.72rem;">{{ s.start_time.strftime('%I:%M %p') }} - {{ s.end_time.strftime('%I:%M %p') }}</div>
+                        {% endif %}
                     </td>
                     <td><span class="badge bg-primary-subtle text-primary">{{ s.batch.batch_code }}</span></td>
                     <td class="small">
@@ -111,24 +115,45 @@
                             <span class="badge bg-warning-subtle text-dark">{{ s.leave_count }} L</span>
                             {% endif %}
                         {% else %}
-                            <span class="badge bg-warning text-dark">Pending Attendance</span>
+                            <span class="badge bg-warning text-dark">Pending</span>
+                        {% endif %}
+                        {% if s.is_unlocked %}
+                            <div class="mt-1"><span class="badge bg-info-subtle text-info-emphasis border border-info-subtle"><i class="bi bi-unlock-fill me-1"></i>Unlocked</span></div>
+                        {% elif not win_ok and current_user.is_teacher and not (current_user.is_admin or current_user.is_hod) %}
+                            <div class="mt-1"><span class="badge bg-secondary-subtle text-secondary border"><i class="bi bi-lock-fill me-1"></i>Slot Locked</span></div>
                         {% endif %}
                     </td>
                     <td class="text-end pe-3 text-nowrap">
                         <div class="btn-group btn-group-sm">
                             {% if not s.is_marked %}
-                                <a href="{{ url_for('substitute.take', sub_id=s.id) }}" class="btn btn-primary fw-semibold" title="Mark Attendance">
-                                    <i class="bi bi-check2-circle me-1"></i>Mark Attendance
-                                </a>
+                                {% if win_ok %}
+                                    <a href="{{ url_for('substitute.take', sub_id=s.id) }}" class="btn btn-primary fw-semibold" title="Mark Attendance">
+                                        <i class="bi bi-check2-circle me-1"></i>Mark Attendance
+                                    </a>
+                                {% else %}
+                                    <a href="{{ url_for('substitute.take', sub_id=s.id) }}" class="btn btn-outline-secondary" title="{{ win_msg }}">
+                                        <i class="bi bi-lock-fill me-1"></i>Locked
+                                    </a>
+                                {% endif %}
                             {% else %}
                                 <a href="{{ url_for('substitute.view', sub_id=s.id) }}" class="btn btn-outline-secondary" title="View Details">
                                     <i class="bi bi-eye"></i>
                                 </a>
+                                {% if win_ok %}
                                 <a href="{{ url_for('substitute.edit', sub_id=s.id) }}" class="btn btn-outline-warning text-dark" title="Edit">
                                     <i class="bi bi-pencil"></i>
                                 </a>
+                                {% endif %}
                             {% endif %}
+
                             {% if current_user.is_admin or current_user.is_hod %}
+                            <form method="POST" action="{{ url_for('substitute.toggle_unlock', sub_id=s.id) }}" class="d-inline">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="action" value="{{ 'lock' if s.is_unlocked else 'unlock' }}">
+                                <button type="submit" class="btn {% if s.is_unlocked %}btn-outline-info text-dark{% else %}btn-outline-success{% endif %} btn-sm" title="{{ 'Lock to Slot Time' if s.is_unlocked else 'Unlock for Substitute Teacher' }}">
+                                    <i class="bi {% if s.is_unlocked %}bi-lock-fill{% else %}bi-unlock-fill{% endif %}"></i>
+                                </button>
+                            </form>
                             <form method="POST" action="{{ url_for('substitute.delete', sub_id=s.id) }}" class="d-inline" onsubmit="return confirm('Delete this substitute lecture record?');">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button type="submit" class="btn btn-outline-danger btn-sm" title="Delete">

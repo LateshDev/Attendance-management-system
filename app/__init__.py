@@ -114,7 +114,7 @@ def create_app(config_name='default'):
                 schema_migrated = False
                 try:
                     already_synced = (Setting.get_value('seed_v3_com15_timetable') == 'done')
-                    schema_migrated = (Setting.get_value('schema_v4_substitute') == 'done')
+                    schema_migrated = (Setting.get_value('schema_v5_sub_lock') == 'done')
                 except Exception:
                     db.session.rollback()
                     already_synced = False
@@ -135,7 +135,7 @@ def create_app(config_name='default'):
                             import seed
                             seed.seed()
                         sync_all_student_accounts()
-                    Setting.set_value('schema_v4_substitute', 'done', 'Added substitute_sessions and substitute_records tables')
+                    Setting.set_value('schema_v5_sub_lock', 'done', 'Added substitute_sessions time lock & unlock columns')
             except Exception as e:
                 print("Auto-init/seed warning:", e, flush=True)
 

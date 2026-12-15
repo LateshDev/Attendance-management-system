@@ -29,11 +29,16 @@
                 Pending Substitute Lecture Assignment ({{ pending_substitutes | length }})
             </h6>
             <div class="small text-muted">
-                {% for ps in pending_substitutes[:3] %}
-                <div>
+                {% for item in pending_substitutes[:3] %}
+                {% set ps = item.session %}
+                <div class="mt-1">
                     &bull; <b>{{ ps.session_date.strftime('%d-%m-%Y') }}</b> &mdash; {{ ps.batch.batch_code }} ({{ ps.period_slot or 'Substitute Slot' }})
                     {% if ps.absent_teacher %} &bull; Covering for {{ ps.absent_teacher.full_name }}{% endif %}
-                    <a href="{{ url_for('substitute.take', sub_id=ps.id) }}" class="btn btn-sm btn-primary py-0 px-2 ms-2">Mark Attendance</a>
+                    {% if item.allowed %}
+                        <a href="{{ url_for('substitute.take', sub_id=ps.id) }}" class="btn btn-sm btn-primary py-0 px-2 ms-2">Mark Attendance</a>
+                    {% else %}
+                        <a href="{{ url_for('substitute.take', sub_id=ps.id) }}" class="btn btn-sm btn-outline-secondary py-0 px-2 ms-2" title="{{ item.reason }}"><i class="bi bi-lock-fill me-1"></i>Locked (Slot Time)</a>
+                    {% endif %}
                 </div>
                 {% endfor %}
             </div>
