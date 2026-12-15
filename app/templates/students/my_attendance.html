@@ -181,29 +181,39 @@
                     </thead>
                     <tbody>
                         {% for item in todays_lectures %}
-                        <tr>
+                        <tr {% if item.is_substitute %}class="table-warning"{% endif %}>
                             <td class="ps-4">
-                                <div class="fw-bold text-dark small">Period {{ item.slot.period_number }}</div>
+                                <div class="fw-bold text-dark small">{{ item.period_title }}</div>
                                 <span class="text-muted" style="font-size: 0.78rem;">{{ item.time_label }}</span>
                             </td>
                             <td>
-                                {% if item.slot.subject %}
-                                    <div class="fw-bold text-primary small">{{ item.slot.subject.subject_code }}</div>
-                                    <div class="text-muted small">{{ item.slot.subject.subject_name }}</div>
+                                {% if item.subject %}
+                                    <div class="fw-bold text-primary small">{{ item.subject.subject_code }}</div>
+                                    <div class="text-muted small">{{ item.subject.subject_name }}</div>
+                                {% elif item.is_substitute %}
+                                    <div class="fw-bold text-dark small">Substitute Lecture</div>
+                                    <div class="text-muted small">General / Proxy Session</div>
                                 {% else %}
                                     <span class="text-muted small">Free / Library Period</span>
                                 {% endif %}
                             </td>
                             <td class="small text-dark">
-                                {% if item.slot.teacher %}
-                                    {{ item.slot.teacher.full_name }}
-                                    {% if item.slot.teacher.initials %}<span class="badge bg-light text-secondary border ms-1">{{ item.slot.teacher.initials }}</span>{% endif %}
+                                {% if item.teacher %}
+                                    <span class="fw-semibold">{{ item.teacher.full_name }}</span>
+                                    {% if item.teacher.initials %}<span class="badge bg-light text-secondary border ms-1">{{ item.teacher.initials }}</span>{% endif %}
                                 {% else %}
                                     <span class="text-muted">—</span>
                                 {% endif %}
                             </td>
                             <td>
-                                <span class="badge bg-light text-dark border">{{ item.slot.period_type }}</span>
+                                {% if item.is_substitute %}
+                                    <span class="badge bg-warning text-dark">
+                                        <i class="bi bi-arrow-left-right me-1"></i>Substitute
+                                    </span>
+                                    <div class="text-muted mt-1" style="font-size: 0.68rem;">Not Counted in %</div>
+                                {% else %}
+                                    <span class="badge bg-light text-dark border">{{ item.period_type }}</span>
+                                {% endif %}
                             </td>
                             <td class="pe-4 text-end">
                                 {% if item.status_label == 'Present' %}
@@ -246,26 +256,6 @@
                     </tbody>
                 </table>
             </div>
-            {% if todays_substitutes %}
-            <div class="p-3 bg-light border-top small">
-                <div class="fw-bold text-dark mb-1">
-                    <i class="bi bi-arrow-left-right text-warning me-1"></i> Today's Substitute / Proxy Lectures <span class="badge bg-warning text-dark ms-1">Not Counted in %</span>
-                </div>
-                {% for sub_item in todays_substitutes %}
-                {% set ss = sub_item.sub_session %}
-                <div class="d-flex justify-content-between align-items-center py-1">
-                    <span class="text-muted">
-                        <b>{{ ss.period_slot or 'Substitute Slot' }}</b>
-                        {% if ss.subject %} &bull; {{ ss.subject.subject_code }}{% endif %}
-                        {% if ss.substitute_teacher %} &bull; Taken by <b>{{ ss.substitute_teacher.full_name }}</b>{% endif %}
-                    </span>
-                    <span class="badge {% if sub_item.status == 'Present' %}bg-success{% elif sub_item.status == 'Absent' %}bg-danger{% else %}bg-secondary{% endif %}">
-                        {{ sub_item.status }}
-                    </span>
-                </div>
-                {% endfor %}
-            </div>
-            {% endif %}
         </div>
     </div>
 

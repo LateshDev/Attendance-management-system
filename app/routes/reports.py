@@ -5,9 +5,10 @@ from calendar import monthrange
 
 from app.models import (
     db, Batch, Student, Subject, AttendanceSession, AttendanceRecord,
-    BatchStudent, Setting
+    BatchStudent, Setting, SubstituteSession
 )
-from app.utils.decorators import teacher_or_admin_required, check_batch_access
+from app.routes.attendance import get_ist_now
+from app.utils.decorators import teacher_or_admin_required, check_batch_access, get_teacher_batch_ids
 from app.utils.exporters import (
     generate_csv_response, generate_excel_response, generate_pdf_report
 )
@@ -250,7 +251,8 @@ def low_attendance():
 @reports_bp.route('/daily')
 @teacher_or_admin_required
 def daily_report():
-    today_str = date.today().strftime('%Y-%m-%d')
+    today_ist = get_ist_now().date()
+    today_str = today_ist.strftime('%Y-%m-%d')
     date_str = request.args.get('session_date', today_str).strip()
     batch_id = request.args.get('batch_id', type=int)
     export = request.args.get('export', '').strip().lower()
@@ -258,19 +260,20 @@ def daily_report():
     try:
         report_date = datetime.strptime(date_str, '%Y-%m-%d').date()
     except ValueError:
-        report_date = date.today()
+        report_date = today_ist
         date_str = today_str
 
     batches = Batch.query.filter_by(status='Active').order_by(Batch.batch_name).all()
-    if current_user.is_teacher:
-        batches = [b for b in batches if b.teacher_id == current_user.id]
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        t_batch_ids = get_teacher_batch_ids(current_user)
+        batches = [b for b in batches if b.id in t_batch_ids]
 
     query = AttendanceSession.query.filter(AttendanceSession.session_date == report_date)
     if batch_id:
         query = query.filter(AttendanceSession.batch_id == batch_id)
-    elif current_user.is_teacher:
+    elif current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
         t_batch_ids = [b.id for b in batches]
-        query = query.filter(AttendanceSession.batch_id.in_(t_batch_ids))
+        query = query.filter(AttendanceSession.batch_id.in_(t_batch_ids) if t_batch_ids else False)
 
     sessions = query.all()
     rows = []
@@ -285,6 +288,30 @@ def daily_report():
             'absent': s.absent_count,
             'leave': s.leave_count,
             'percentage': s.attendance_percentage
+        })
+
+    # Substitute lectures on report_date (excluded from attendance % calculations)
+    sub_query = SubstituteSession.query.filter(SubstituteSession.session_date == report_date)
+    if batch_id:
+        sub_query = sub_query.filter(SubstituteSession.batch_id == batch_id)
+    elif current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        t_batch_ids = [b.id for b in batches]
+        sub_query = sub_query.filter(SubstituteSession.batch_id.in_(t_batch_ids) if t_batch_ids else False)
+
+    substitute_rows = []
+    for ss in sub_query.order_by(SubstituteSession.id.asc()).all():
+        substitute_rows.append({
+            'id': ss.id,
+            'batch_code': ss.batch.batch_code if ss.batch else '-',
+            'batch_name': ss.batch.batch_name if ss.batch else '-',
+            'period_slot': ss.period_slot or 'Substitute Slot',
+            'subject_name': ss.subject.subject_name if ss.subject else 'General / Substitute Class',
+            'assigned_teacher': ss.substitute_teacher.full_name if ss.substitute_teacher else (ss.marked_by.full_name if ss.marked_by else '-'),
+            'is_marked': ss.is_marked,
+            'total': ss.total_records,
+            'present': ss.present_count,
+            'absent': ss.absent_count,
+            'leave': ss.leave_count,
         })
 
     if export:
@@ -312,7 +339,8 @@ def daily_report():
         selected_batch_id=batch_id,
         date_str=date_str,
         report_date=report_date,
-        rows=rows
+        rows=rows,
+        substitute_rows=substitute_rows
     )
 
 

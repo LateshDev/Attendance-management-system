@@ -472,7 +472,6 @@ def my_attendance():
     now_time = now_ist.time()
 
     todays_lectures = []
-    todays_substitutes = []
     batch_ids = [b.id for b in enrolled_batches]
 
     if batch_ids:
@@ -494,45 +493,7 @@ def my_attendance():
             if sess_ids else {}
         )
 
-        for b in enrolled_batches:
-            tt_ver = (
-                TimetableVersion.query.filter_by(batch_id=b.id, is_active=True).first()
-                or TimetableVersion.query.filter_by(batch_id=b.id).first()
-            )
-            if not tt_ver:
-                continue
-
-            slots = Timetable.query.filter_by(
-                version_id=tt_ver.id,
-                day_of_week=today_day
-            ).order_by(Timetable.period_number.asc()).all()
-
-            for slot in slots:
-                time_label = f"{slot.start_time.strftime('%I:%M %p')} - {slot.end_time.strftime('%I:%M %p')}"
-                rec = None
-                if not slot.subject or slot.period_type == 'Free':
-                    status_label = 'Free Period'
-                else:
-                    sess = sess_by_batch_subj.get((b.id, slot.subject_id))
-                    rec = rec_by_sess_id.get(sess.id) if sess else None
-                    if rec:
-                        status_label = rec.status
-                    elif slot.start_time <= now_time <= slot.end_time:
-                        status_label = 'Ongoing (Not Marked)'
-                    elif now_time < slot.start_time:
-                        status_label = 'Upcoming'
-                    else:
-                        status_label = 'Not Marked Yet'
-
-                todays_lectures.append({
-                    'batch': b,
-                    'slot': slot,
-                    'time_label': time_label,
-                    'status_label': status_label,
-                    'record': rec
-                })
-
-        # Any substitute/proxy lectures scheduled or taken today for enrolled batches (not counted in %)
+        # Fetch today's substitute/proxy lectures for enrolled batches
         today_sub_sessions = SubstituteSession.query.filter(
             SubstituteSession.batch_id.in_(batch_ids),
             SubstituteSession.session_date == today_ist
@@ -548,11 +509,113 @@ def my_attendance():
             }
             if sub_sess_ids else {}
         )
+
+        # Index substitute sessions matching Period 1..5 by (batch_id, period_number)
+        sub_by_batch_period = {}
+        extra_subs = []
         for ss in today_sub_sessions:
-            sr = sub_rec_by_sess.get(ss.id)
-            todays_substitutes.append({
-                'sub_session': ss,
-                'status': sr.status if sr else 'Pending Attendance'
+            matched_period = None
+            if ss.period_slot:
+                for p_num in range(1, 10):
+                    if ss.period_slot.startswith(f"Period {p_num}"):
+                        matched_period = p_num
+                        break
+            if matched_period is not None:
+                sub_by_batch_period[(ss.batch_id, matched_period)] = ss
+            else:
+                extra_subs.append(ss)
+
+        consumed_sub_ids = set()
+
+        def _build_substitute_status(ss_obj, slot_start=None, slot_end=None):
+            sr = sub_rec_by_sess.get(ss_obj.id)
+            if sr:
+                return sr.status
+            st_t = ss_obj.start_time or slot_start
+            et_t = ss_obj.end_time or slot_end
+            if st_t and et_t:
+                if st_t <= now_time <= et_t:
+                    return 'Ongoing (Not Marked)'
+                elif now_time < st_t:
+                    return 'Upcoming'
+            return 'Not Marked Yet'
+
+        for b in enrolled_batches:
+            tt_ver = (
+                TimetableVersion.query.filter_by(batch_id=b.id, is_active=True).first()
+                or TimetableVersion.query.filter_by(batch_id=b.id).first()
+            )
+            if tt_ver:
+                slots = Timetable.query.filter_by(
+                    version_id=tt_ver.id,
+                    day_of_week=today_day
+                ).order_by(Timetable.period_number.asc()).all()
+
+                for slot in slots:
+                    time_label = f"{slot.start_time.strftime('%I:%M %p')} - {slot.end_time.strftime('%I:%M %p')}"
+                    ss = sub_by_batch_period.get((b.id, slot.period_number))
+                    if ss:
+                        consumed_sub_ids.add(ss.id)
+                        if ss.start_time and ss.end_time:
+                            time_label = f"{ss.start_time.strftime('%I:%M %p')} - {ss.end_time.strftime('%I:%M %p')}"
+                        todays_lectures.append({
+                            'batch': b,
+                            'period_title': f"Period {slot.period_number}",
+                            'time_label': time_label,
+                            'subject': ss.subject or slot.subject,
+                            'teacher': ss.substitute_teacher,
+                            'period_type': 'Substitute',
+                            'is_substitute': True,
+                            'status_label': _build_substitute_status(ss, slot.start_time, slot.end_time),
+                            'record': None
+                        })
+                        continue
+
+                    rec = None
+                    if not slot.subject or slot.period_type == 'Free':
+                        status_label = 'Free Period'
+                    else:
+                        sess = sess_by_batch_subj.get((b.id, slot.subject_id))
+                        rec = rec_by_sess_id.get(sess.id) if sess else None
+                        if rec:
+                            status_label = rec.status
+                        elif slot.start_time <= now_time <= slot.end_time:
+                            status_label = 'Ongoing (Not Marked)'
+                        elif now_time < slot.start_time:
+                            status_label = 'Upcoming'
+                        else:
+                            status_label = 'Not Marked Yet'
+
+                    todays_lectures.append({
+                        'batch': b,
+                        'period_title': f"Period {slot.period_number}",
+                        'time_label': time_label,
+                        'subject': slot.subject,
+                        'teacher': slot.teacher,
+                        'period_type': slot.period_type,
+                        'is_substitute': False,
+                        'status_label': status_label,
+                        'record': rec
+                    })
+
+        # Add any extra/unmatched substitute sessions (e.g. Extra / Substitute Slot or Sunday) directly in daily table
+        for ss in today_sub_sessions:
+            if ss.id in consumed_sub_ids:
+                continue
+            t_lbl = (
+                f"{ss.start_time.strftime('%I:%M %p')} - {ss.end_time.strftime('%I:%M %p')}"
+                if (ss.start_time and ss.end_time) else "Substitute Slot"
+            )
+            todays_lectures.append({
+                'batch': ss.batch,
+                'period_title': ss.period_slot or "Extra / Substitute",
+                'time_label': t_lbl,
+                'subject': ss.subject,
+                'teacher': ss.substitute_teacher,
+                'period_type': 'Substitute',
+                'is_substitute': True,
+                'status_label': _build_substitute_status(ss),
+                'record': None
             })
 
     return render_template(
@@ -573,7 +636,6 @@ def my_attendance():
         my_leaves=my_leaves,
         student_corrections=student_corrections,
         todays_lectures=todays_lectures,
-        todays_substitutes=todays_substitutes,
         today_ist=today_ist,
         today_day=today_day,
         today=today_ist

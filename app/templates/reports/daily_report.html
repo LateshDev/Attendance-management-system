@@ -96,4 +96,54 @@
         </table>
     </div>
 </div>
+
+{% if substitute_rows %}
+<div class="card border-0 shadow-sm mt-4 border-start border-4 border-warning">
+    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+        <div>
+            <h6 class="fw-bold mb-0 text-dark">
+                <i class="bi bi-arrow-left-right text-warning me-2"></i>Substitute Lectures on {{ report_date.strftime('%d-%m-%Y') }}
+            </h6>
+            <small class="text-muted">Shown with assigned substitute teacher (Not counted in regular attendance %)</small>
+        </div>
+        <span class="badge bg-warning text-dark">Substitute &bull; Not Counted in %</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light small">
+                <tr>
+                    <th class="ps-3">Batch</th>
+                    <th>Period / Slot</th>
+                    <th>Subject</th>
+                    <th>Assigned Substitute Teacher</th>
+                    <th class="text-center">Present</th>
+                    <th class="text-center">Absent</th>
+                    <th class="text-center">Leave</th>
+                    <th class="text-end pe-3">Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for sr in substitute_rows %}
+                <tr>
+                    <td class="ps-3"><span class="badge bg-light text-primary border"><code>{{ sr.batch_code }}</code></span></td>
+                    <td class="small fw-semibold">{{ sr.period_slot }}</td>
+                    <td class="small">{{ sr.subject_name }}</td>
+                    <td class="small fw-semibold text-dark">{{ sr.assigned_teacher }}</td>
+                    <td class="text-center text-success fw-bold">{{ sr.present if sr.is_marked else '-' }}</td>
+                    <td class="text-center text-danger fw-bold">{{ sr.absent if sr.is_marked else '-' }}</td>
+                    <td class="text-center text-warning fw-bold">{{ sr.leave if sr.is_marked else '-' }}</td>
+                    <td class="text-end pe-3">
+                        {% if sr.is_marked %}
+                            <span class="badge bg-warning-subtle text-dark border border-warning-subtle">Substitute (Not Counted)</span>
+                        {% else %}
+                            <span class="badge bg-secondary-subtle text-secondary border">Pending</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
 {% endblock %}
