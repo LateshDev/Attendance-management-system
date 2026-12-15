@@ -90,6 +90,7 @@ def create_app(config_name='default'):
     from app.routes.audit import audit_bp
     from app.routes.settings import settings_bp
     from app.routes.timetable import timetable_bp
+    from app.routes.substitute import substitute_bp
 
     app.register_blueprint(auth_bp, url_prefix='/auth')
     app.register_blueprint(dashboard_bp)
@@ -102,6 +103,7 @@ def create_app(config_name='default'):
     app.register_blueprint(audit_bp, url_prefix='/audit')
     app.register_blueprint(settings_bp, url_prefix='/settings')
     app.register_blueprint(timetable_bp, url_prefix='/timetable')
+    app.register_blueprint(substitute_bp, url_prefix='/substitute')
 
     # Automatically ensure database tables and official timetable seed exist
     if not app.config.get('TESTING') and os.environ.get('SKIP_AUTO_INIT') != '1':
@@ -109,26 +111,31 @@ def create_app(config_name='default'):
             try:
                 from app.models import Setting
                 already_synced = False
+                schema_migrated = False
                 try:
                     already_synced = (Setting.get_value('seed_v3_com15_timetable') == 'done')
+                    schema_migrated = (Setting.get_value('schema_v4_substitute') == 'done')
                 except Exception:
                     db.session.rollback()
                     already_synced = False
+                    schema_migrated = False
 
-                if not already_synced:
+                if not schema_migrated or not already_synced:
                     from app.models import auto_migrate_schema, User, Batch, Student, sync_all_student_accounts
                     auto_migrate_schema()
                     db.create_all()
-                    needs_seed = (
-                        not User.query.filter_by(email='admin@example.com').first()
-                        or not Batch.query.filter_by(batch_code='BTECH-CSE-3C').first()
-                        or Student.query.count() == 0
-                        or Setting.get_value('seed_v3_com15_timetable') != 'done'
-                    )
-                    if needs_seed:
-                        import seed
-                        seed.seed()
-                    sync_all_student_accounts()
+                    if not already_synced:
+                        needs_seed = (
+                            not User.query.filter_by(email='admin@example.com').first()
+                            or not Batch.query.filter_by(batch_code='BTECH-CSE-3C').first()
+                            or Student.query.count() == 0
+                            or Setting.get_value('seed_v3_com15_timetable') != 'done'
+                        )
+                        if needs_seed:
+                            import seed
+                            seed.seed()
+                        sync_all_student_accounts()
+                    Setting.set_value('schema_v4_substitute', 'done', 'Added substitute_sessions and substitute_records tables')
             except Exception as e:
                 print("Auto-init/seed warning:", e, flush=True)
 

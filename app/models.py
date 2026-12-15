@@ -95,6 +95,7 @@ class Batch(db.Model):
     # Relationships
     enrollments = db.relationship('BatchStudent', backref='batch', lazy='dynamic', cascade='all, delete-orphan')
     sessions = db.relationship('AttendanceSession', backref='batch', lazy='dynamic', cascade='all, delete-orphan')
+    substitute_sessions = db.relationship('SubstituteSession', backref='batch', lazy='dynamic', cascade='all, delete-orphan')
     batch_subjects = db.relationship('BatchSubject', backref='batch', lazy='dynamic', cascade='all, delete-orphan')
     leave_requests = db.relationship('LeaveRequest', backref='batch', lazy='dynamic', cascade='all, delete-orphan')
 
@@ -475,6 +476,71 @@ class AttendanceUnlock(db.Model):
         return f"<AttendanceUnlock Batch:{self.batch_id} Subj:{self.subject_id} Date:{self.session_date}>"
 
 
+class SubstituteSession(db.Model):
+    """
+    Separate proxy/substitute lecture attendance record created by HOD or Admin.
+    Intentionally kept separate from AttendanceSession so it does NOT count in student attendance %.
+    """
+    __tablename__ = 'substitute_sessions'
+
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(db.Integer, db.ForeignKey('batches.id', ondelete='CASCADE'), nullable=False, index=True)
+    subject_id = db.Column(db.Integer, db.ForeignKey('subjects.id', ondelete='SET NULL'), nullable=True, index=True)
+    session_date = db.Column(db.Date, nullable=False, index=True)
+    period_slot = db.Column(db.String(60), nullable=True)
+    absent_teacher_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    substitute_teacher_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    marked_by_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    topic_notes = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    subject = db.relationship('Subject')
+    absent_teacher = db.relationship('User', foreign_keys=[absent_teacher_id])
+    substitute_teacher = db.relationship('User', foreign_keys=[substitute_teacher_id])
+    marked_by = db.relationship('User', foreign_keys=[marked_by_id])
+    records = db.relationship('SubstituteRecord', backref='substitute_session', lazy='dynamic', cascade='all, delete-orphan')
+
+    @property
+    def total_records(self):
+        return self.records.count()
+
+    @property
+    def present_count(self):
+        return self.records.filter_by(status='Present').count()
+
+    @property
+    def absent_count(self):
+        return self.records.filter_by(status='Absent').count()
+
+    @property
+    def leave_count(self):
+        return self.records.filter_by(status='Leave').count()
+
+    def __repr__(self):
+        return f"<SubstituteSession #{self.id} Batch:{self.batch_id} Date:{self.session_date}>"
+
+
+class SubstituteRecord(db.Model):
+    __tablename__ = 'substitute_records'
+
+    id = db.Column(db.Integer, primary_key=True)
+    substitute_session_id = db.Column(db.Integer, db.ForeignKey('substitute_sessions.id', ondelete='CASCADE'), nullable=False, index=True)
+    student_id = db.Column(db.Integer, db.ForeignKey('students.id', ondelete='CASCADE'), nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False)  # 'Present', 'Absent', 'Leave'
+    remarks = db.Column(db.String(255), nullable=True)
+    marked_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    student = db.relationship('Student')
+
+    __table_args__ = (
+        db.UniqueConstraint('substitute_session_id', 'student_id', name='uq_sub_session_student'),
+    )
+
+    def __repr__(self):
+        return f"<SubstituteRecord Session:{self.substitute_session_id} Student:{self.student_id} Status:{self.status}>"
+
+
 class AuditLog(db.Model):
     __tablename__ = 'audit_logs'
 
@@ -626,7 +692,10 @@ def auto_migrate_schema():
                 has_initials = conn.execute(text(
                     "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'initials')"
                 )).scalar()
-                if has_unlocks and has_user_id and has_initials:
+                has_substitute = conn.execute(text(
+                    "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'substitute_sessions')"
+                )).scalar()
+                if has_unlocks and has_user_id and has_initials and has_substitute:
                     print("Auto-migration: Schema already up to date (PostgreSQL).", flush=True)
                     return
         except Exception as check_err:
@@ -675,6 +744,34 @@ def auto_migrate_schema():
                 CREATE INDEX IF NOT EXISTS ix_attendance_unlocks_subj ON attendance_unlocks (subject_id);
                 CREATE INDEX IF NOT EXISTS ix_attendance_unlocks_date ON attendance_unlocks (session_date);
             """),
+            ("substitute_sessions.tables", """
+                CREATE TABLE IF NOT EXISTS substitute_sessions (
+                    id SERIAL PRIMARY KEY,
+                    batch_id INTEGER NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+                    subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+                    session_date DATE NOT NULL,
+                    period_slot VARCHAR(60),
+                    absent_teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    substitute_teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    marked_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    topic_notes VARCHAR(255),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS ix_substitute_sessions_batch ON substitute_sessions (batch_id);
+                CREATE INDEX IF NOT EXISTS ix_substitute_sessions_date ON substitute_sessions (session_date);
+                CREATE TABLE IF NOT EXISTS substitute_records (
+                    id SERIAL PRIMARY KEY,
+                    substitute_session_id INTEGER NOT NULL REFERENCES substitute_sessions(id) ON DELETE CASCADE,
+                    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+                    status VARCHAR(20) NOT NULL,
+                    remarks VARCHAR(255),
+                    marked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                    CONSTRAINT uq_sub_session_student UNIQUE (substitute_session_id, student_id)
+                );
+                CREATE INDEX IF NOT EXISTS ix_substitute_records_session ON substitute_records (substitute_session_id);
+                CREATE INDEX IF NOT EXISTS ix_substitute_records_student ON substitute_records (student_id);
+            """),
         ]
 
         for desc, stmt in pg_statements:
@@ -699,6 +796,32 @@ def auto_migrate_schema():
                         reason VARCHAR(255),
                         is_active BOOLEAN DEFAULT 1,
                         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    );
+                """))
+                conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS substitute_sessions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        batch_id INTEGER NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+                        subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+                        session_date DATE NOT NULL,
+                        period_slot VARCHAR(60),
+                        absent_teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                        substitute_teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                        marked_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                        topic_notes VARCHAR(255),
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    );
+                """))
+                conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS substitute_records (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        substitute_session_id INTEGER NOT NULL REFERENCES substitute_sessions(id) ON DELETE CASCADE,
+                        student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+                        status VARCHAR(20) NOT NULL,
+                        remarks VARCHAR(255),
+                        marked_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                        UNIQUE (substitute_session_id, student_id)
                     );
                 """))
         except Exception as unlock_err:

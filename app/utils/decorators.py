@@ -40,6 +40,20 @@ def teacher_or_admin_required(f):
     return decorated_function
 
 
+def hod_or_admin_required(f):
+    """Decorator to enforce HOD or Admin-only access."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if not current_user.is_authenticated:
+            flash("Please log in to access this page.", "warning")
+            return redirect(url_for('auth.login', next=request.url))
+        if not (current_user.is_admin or current_user.is_hod):
+            flash("Access denied: Only HOD or Administrator can perform this action.", "danger")
+            abort(403)
+        return f(*args, **kwargs)
+    return decorated_function
+
+
 def student_required(f):
     """Decorator to enforce Student-only access on routes."""
     @wraps(f)

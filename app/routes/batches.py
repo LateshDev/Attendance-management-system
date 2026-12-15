@@ -244,7 +244,10 @@ def delete(batch_id):
     batch_name = batch.batch_name
     batch_code = batch.batch_code
 
-    from app.models import TimetableVersion, Timetable, AttendanceRecord, AttendanceSession, BatchSubject, BatchStudent, LeaveRequest
+    from app.models import (
+        TimetableVersion, Timetable, AttendanceRecord, AttendanceSession,
+        BatchSubject, BatchStudent, LeaveRequest, SubstituteSession, SubstituteRecord
+    )
 
     # Clean up associated timetable slots and versions
     Timetable.query.filter_by(batch_id=batch.id).delete()
@@ -255,6 +258,12 @@ def delete(batch_id):
     for s in sessions:
         AttendanceRecord.query.filter_by(session_id=s.id).delete()
         db.session.delete(s)
+
+    # Clean up substitute sessions and records
+    sub_sessions = SubstituteSession.query.filter_by(batch_id=batch.id).all()
+    for ss in sub_sessions:
+        SubstituteRecord.query.filter_by(substitute_session_id=ss.id).delete()
+        db.session.delete(ss)
 
     BatchStudent.query.filter_by(batch_id=batch.id).delete()
     BatchSubject.query.filter_by(batch_id=batch.id).delete()

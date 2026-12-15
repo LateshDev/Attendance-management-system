@@ -186,10 +186,11 @@ def delete_user(user_id):
 
     from app.models import (
         Batch, BatchSubject, Timetable, Student, AttendanceSession,
-        AttendanceUnlock, CorrectionRequest, LeaveRequest, AuditLog
+        AttendanceUnlock, CorrectionRequest, LeaveRequest, AuditLog,
+        SubstituteSession
     )
 
-    # Detach from batches, subjects, timetable, sessions, unlocks, corrections, and logs to avoid FK integrity errors
+    # Detach from batches, subjects, timetable, sessions, unlocks, corrections, substitute lectures, and logs to avoid FK integrity errors
     Batch.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
     BatchSubject.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
     Timetable.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
@@ -199,6 +200,9 @@ def delete_user(user_id):
     CorrectionRequest.query.filter_by(teacher_id=user.id).update({'teacher_id': None})
     LeaveRequest.query.filter_by(reviewed_by_id=user.id).update({'reviewed_by_id': None})
     AuditLog.query.filter_by(user_id=user.id).update({'user_id': None})
+    SubstituteSession.query.filter_by(absent_teacher_id=user.id).update({'absent_teacher_id': None})
+    SubstituteSession.query.filter_by(substitute_teacher_id=user.id).update({'substitute_teacher_id': None})
+    SubstituteSession.query.filter_by(marked_by_id=user.id).update({'marked_by_id': current_user.id})
 
     db.session.delete(user)
     db.session.commit()

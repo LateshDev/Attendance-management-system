@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+
+{% block title %}Edit Substitute Lecture{% endblock %}
+{% block page_title %}Edit Substitute Lecture{% endblock %}
+
+{% block content %}
+<div class="card border-0 shadow-sm mb-4">
+    <div class="card-body p-4">
+        <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
+            <div>
+                <h5 class="fw-bold mb-0 text-primary">{{ sub_session.batch.batch_name }} ({{ sub_session.batch.batch_code }})</h5>
+                <p class="text-muted small mb-0">
+                    Date: <b>{{ sub_session.session_date.strftime('%d-%m-%Y') }}</b>
+                    <span class="badge bg-warning text-dark ms-1">Excluded from Attendance %</span>
+                </p>
+            </div>
+            <a href="{{ url_for('substitute.view', sub_id=sub_session.id) }}" class="btn btn-outline-secondary btn-sm">
+                Cancel
+            </a>
+        </div>
+
+        <form method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+
+            <div class="row g-3 mb-4">
+                <div class="col-md-3">
+                    <label class="form-label fw-semibold small text-muted">Period Slot</label>
+                    <select name="period_slot" class="form-select">
+                        {% for p in period_slots %}
+                        <option value="{{ p }}" {% if sub_session.period_slot == p %}selected{% endif %}>{{ p }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label fw-semibold small text-muted">Subject (Optional)</label>
+                    <select name="subject_id" class="form-select">
+                        <option value="">-- General / Not Specific --</option>
+                        {% for sub in subjects %}
+                        <option value="{{ sub.id }}" {% if sub_session.subject_id == sub.id %}selected{% endif %}>{{ sub.subject_code }} - {{ sub.subject_name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label fw-semibold small text-muted">Absent Teacher</label>
+                    <select name="absent_teacher_id" class="form-select">
+                        <option value="">-- Select Absent Teacher --</option>
+                        {% for t in faculty_list %}
+                        <option value="{{ t.id }}" {% if sub_session.absent_teacher_id == t.id %}selected{% endif %}>{{ t.full_name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label fw-semibold small text-muted">Substitute Teacher</label>
+                    <select name="substitute_teacher_id" class="form-select">
+                        <option value="">-- Select Substitute Teacher --</option>
+                        {% for t in faculty_list %}
+                        <option value="{{ t.id }}" {% if sub_session.substitute_teacher_id == t.id %}selected{% endif %}>{{ t.full_name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <div class="table-responsive mb-4">
+                <table class="table table-hover align-middle">
+                    <thead class="table-light small">
+                        <tr>
+                            <th class="ps-3">Roll No</th>
+                            <th>Student Name</th>
+                            <th>Status</th>
+                            <th>Remarks</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in records %}
+                        <tr>
+                            <td class="ps-3"><span class="badge bg-light text-dark border"><code>{{ r.student.roll_number }}</code></span></td>
+                            <td class="fw-semibold text-dark">{{ r.student.student_name }}</td>
+                            <td>
+                                <div class="btn-group btn-group-sm" role="group">
+                                    <input type="radio" class="btn-check" name="status_{{ r.student_id }}" id="sub_pres_{{ r.student_id }}" value="Present" {% if r.status == 'Present' %}checked{% endif %}>
+                                    <label class="btn btn-outline-success" for="sub_pres_{{ r.student_id }}">Present</label>
+
+                                    <input type="radio" class="btn-check" name="status_{{ r.student_id }}" id="sub_abs_{{ r.student_id }}" value="Absent" {% if r.status == 'Absent' %}checked{% endif %}>
+                                    <label class="btn btn-outline-danger" for="sub_abs_{{ r.student_id }}">Absent</label>
+
+                                    <input type="radio" class="btn-check" name="status_{{ r.student_id }}" id="sub_leave_{{ r.student_id }}" value="Leave" {% if r.status == 'Leave' %}checked{% endif %}>
+                                    <label class="btn btn-outline-warning" for="sub_leave_{{ r.student_id }}">Leave</label>
+                                </div>
+                            </td>
+                            <td>
+                                <input type="text" name="remarks_{{ r.student_id }}" value="{{ r.remarks or '' }}" class="form-control form-control-sm" placeholder="Optional remark">
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label fw-semibold small">Topic / Proxy Remarks</label>
+                <input type="text" name="topic_notes" value="{{ sub_session.topic_notes or '' }}" class="form-control">
+            </div>
+
+            <div class="d-flex justify-content-between">
+                <a href="{{ url_for('substitute.view', sub_id=sub_session.id) }}" class="btn btn-outline-secondary">Discard Changes</a>
+                <button type="submit" class="btn btn-primary fw-semibold px-4">
+                    <i class="bi bi-check-lg me-1"></i> Save Updated Substitute Record
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
