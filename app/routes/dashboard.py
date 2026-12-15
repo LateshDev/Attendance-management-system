@@ -3,7 +3,7 @@ from flask_login import login_required, current_user
 from datetime import date, timedelta
 from sqlalchemy import func
 
-from app.models import db, User, Batch, Student, Subject, AttendanceSession, AttendanceRecord, Setting, Role
+from app.models import db, User, Batch, Student, Subject, AttendanceSession, AttendanceRecord, Setting, Role, SubstituteSession
 from app.utils.decorators import get_teacher_batch_ids
 
 dashboard_bp = Blueprint('dashboard', __name__)
@@ -138,6 +138,12 @@ def index():
     low_attendance_students.sort(key=lambda x: x['stats']['percentage'])
     low_attendance_students = low_attendance_students[:5]
 
+    # Pending substitute lectures assigned to this teacher
+    pending_substitutes = []
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        assigned_subs = SubstituteSession.query.filter_by(substitute_teacher_id=current_user.id).order_by(SubstituteSession.session_date.desc()).all()
+        pending_substitutes = [s for s in assigned_subs if not s.is_marked]
+
     return render_template(
         'dashboard.html',
         total_batches=total_batches,
@@ -157,5 +163,6 @@ def index():
         trend_absent=trend_absent,
         trend_leave=trend_leave,
         low_attendance_students=low_attendance_students,
-        threshold=threshold
+        threshold=threshold,
+        pending_substitutes=pending_substitutes
     )

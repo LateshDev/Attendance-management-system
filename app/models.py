@@ -502,6 +502,10 @@ class SubstituteSession(db.Model):
     records = db.relationship('SubstituteRecord', backref='substitute_session', lazy='dynamic', cascade='all, delete-orphan')
 
     @property
+    def is_marked(self):
+        return self.records.count() > 0
+
+    @property
     def total_records(self):
         return self.records.count()
 

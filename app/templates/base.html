@@ -101,12 +101,10 @@
                     <i class="bi bi-calendar3"></i>
                     <span>Monthly Grid</span>
                 </a>
-                {% if current_user.is_admin or current_user.is_hod %}
                 <a href="{{ url_for('substitute.index') }}" class="sidebar-link {% if request.endpoint and 'substitute' in request.endpoint %}active{% endif %}">
                     <i class="bi bi-arrow-left-right text-info"></i>
                     <span>Substitute Lectures</span>
                 </a>
-                {% endif %}
 
                 <div class="nav-section-title">Academic</div>
                 <a href="{{ url_for('batches.index') }}" class="sidebar-link {% if request.endpoint and 'batches' in request.endpoint %}active{% endif %}">

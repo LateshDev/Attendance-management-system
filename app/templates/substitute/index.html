@@ -6,24 +6,35 @@
 {% block content %}
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
     <div>
-        <h4 class="fw-bold mb-0">Substitute / Proxy Lectures</h4>
+        <h4 class="fw-bold mb-0">
+            {% if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod) %}
+                My Assigned Substitute Lectures
+            {% else %}
+                Substitute / Proxy Lectures
+            {% endif %}
+        </h4>
         <p class="text-muted small mb-0">
-            Managed by HOD &amp; Admin when a regular teacher is absent.
+            HOD &amp; Admin assign substitute teachers; assigned teachers mark proxy attendance.
             <span class="badge bg-warning text-dark ms-1">Excluded from Attendance %</span>
         </p>
     </div>
-    <div>
-        <a href="{{ url_for('substitute.mark') }}" class="btn btn-primary fw-semibold shadow-sm">
-            <i class="bi bi-plus-circle me-1"></i> Record Substitute Lecture
+    {% if current_user.is_admin or current_user.is_hod %}
+    <div class="d-flex gap-2 flex-wrap">
+        <a href="{{ url_for('substitute.assign') }}" class="btn btn-primary fw-semibold shadow-sm">
+            <i class="bi bi-person-plus-fill me-1"></i> Assign Substitute Teacher
+        </a>
+        <a href="{{ url_for('substitute.mark') }}" class="btn btn-outline-primary fw-semibold">
+            <i class="bi bi-check2-circle me-1"></i> Record Directly
         </a>
     </div>
+    {% endif %}
 </div>
 
 <!-- Info Notice -->
 <div class="alert alert-info border-0 shadow-sm d-flex align-items-center gap-2 mb-4 rounded-3 small">
     <i class="bi bi-info-circle-fill fs-5 text-info"></i>
     <div>
-        <b>Proxy Record Rule:</b> Attendance recorded here is kept in a separate substitute log only and <b>does NOT count</b> toward students' overall or subject-wise attendance percentages.
+        <b>Proxy Record Rule:</b> Attendance recorded here is stored separately for proxy tracking only and <b>does NOT count</b> toward students' overall or subject-wise attendance percentages.
     </div>
 </div>
 
@@ -66,9 +77,8 @@
                     <th>Batch</th>
                     <th>Subject</th>
                     <th>Absent Teacher</th>
-                    <th>Substitute Teacher</th>
-                    <th>Attendance Summary</th>
-                    <th>Recorded By</th>
+                    <th>Assigned Substitute</th>
+                    <th>Status / Attendance</th>
                     <th class="text-end pe-3">Actions</th>
                 </tr>
             </thead>
@@ -94,35 +104,50 @@
                         {{ s.substitute_teacher.full_name if s.substitute_teacher else '-' }}
                     </td>
                     <td class="small">
-                        <span class="badge bg-success-subtle text-success">{{ s.present_count }} P</span>
-                        <span class="badge bg-danger-subtle text-danger">{{ s.absent_count }} A</span>
-                        {% if s.leave_count > 0 %}
-                        <span class="badge bg-warning-subtle text-dark">{{ s.leave_count }} L</span>
+                        {% if s.is_marked %}
+                            <span class="badge bg-success-subtle text-success">{{ s.present_count }} P</span>
+                            <span class="badge bg-danger-subtle text-danger">{{ s.absent_count }} A</span>
+                            {% if s.leave_count > 0 %}
+                            <span class="badge bg-warning-subtle text-dark">{{ s.leave_count }} L</span>
+                            {% endif %}
+                        {% else %}
+                            <span class="badge bg-warning text-dark">Pending Attendance</span>
                         {% endif %}
                     </td>
-                    <td class="small text-muted">{{ s.marked_by.full_name if s.marked_by else '-' }}</td>
                     <td class="text-end pe-3 text-nowrap">
                         <div class="btn-group btn-group-sm">
-                            <a href="{{ url_for('substitute.view', sub_id=s.id) }}" class="btn btn-outline-secondary" title="View Details">
-                                <i class="bi bi-eye"></i>
-                            </a>
-                            <a href="{{ url_for('substitute.edit', sub_id=s.id) }}" class="btn btn-outline-warning text-dark" title="Edit">
-                                <i class="bi bi-pencil"></i>
-                            </a>
+                            {% if not s.is_marked %}
+                                <a href="{{ url_for('substitute.take', sub_id=s.id) }}" class="btn btn-primary fw-semibold" title="Mark Attendance">
+                                    <i class="bi bi-check2-circle me-1"></i>Mark Attendance
+                                </a>
+                            {% else %}
+                                <a href="{{ url_for('substitute.view', sub_id=s.id) }}" class="btn btn-outline-secondary" title="View Details">
+                                    <i class="bi bi-eye"></i>
+                                </a>
+                                <a href="{{ url_for('substitute.edit', sub_id=s.id) }}" class="btn btn-outline-warning text-dark" title="Edit">
+                                    <i class="bi bi-pencil"></i>
+                                </a>
+                            {% endif %}
+                            {% if current_user.is_admin or current_user.is_hod %}
                             <form method="POST" action="{{ url_for('substitute.delete', sub_id=s.id) }}" class="d-inline" onsubmit="return confirm('Delete this substitute lecture record?');">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button type="submit" class="btn btn-outline-danger btn-sm" title="Delete">
                                     <i class="bi bi-trash3"></i>
                                 </button>
                             </form>
+                            {% endif %}
                         </div>
                     </td>
                 </tr>
                 {% else %}
                 <tr>
-                    <td colspan="8" class="text-center py-5 text-muted">
+                    <td colspan="7" class="text-center py-5 text-muted">
                         <i class="bi bi-arrow-left-right fs-1 text-secondary d-block mb-2"></i>
-                        No substitute lecture records found. Click <b>Record Substitute Lecture</b> to log one.
+                        {% if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod) %}
+                            No substitute lectures have been assigned to you.
+                        {% else %}
+                            No substitute lecture records found. Click <b>Assign Substitute Teacher</b> to assign one.
+                        {% endif %}
                     </td>
                 </tr>
                 {% endfor %}

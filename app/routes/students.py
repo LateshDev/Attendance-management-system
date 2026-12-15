@@ -6,8 +6,13 @@ from flask_login import login_required, current_user
 from sqlalchemy import or_
 from openpyxl import load_workbook
 
-from app.models import db, Student, Batch, BatchStudent, AttendanceRecord, AttendanceSession, Setting, LeaveRequest, Subject
+from app.models import (
+    db, Student, Batch, BatchStudent, AttendanceRecord, AttendanceSession,
+    Setting, LeaveRequest, Subject, TimetableVersion, Timetable,
+    SubstituteSession, SubstituteRecord
+)
 from app.forms import StudentForm, StudentImportForm
+from app.routes.attendance import get_ist_now
 from app.utils.decorators import admin_required, teacher_or_admin_required, get_teacher_batch_ids
 from app.utils.audit import log_action
 
@@ -460,6 +465,96 @@ def my_attendance():
     from app.models import CorrectionRequest
     student_corrections = {cr.record_id: cr for cr in CorrectionRequest.query.filter_by(student_id=student.id).all()}
 
+    # Today's scheduled timetable lectures & live attendance status (IST)
+    now_ist = get_ist_now()
+    today_ist = now_ist.date()
+    today_day = now_ist.strftime('%A')
+    now_time = now_ist.time()
+
+    todays_lectures = []
+    todays_substitutes = []
+    batch_ids = [b.id for b in enrolled_batches]
+
+    if batch_ids:
+        today_sessions = AttendanceSession.query.filter(
+            AttendanceSession.batch_id.in_(batch_ids),
+            AttendanceSession.session_date == today_ist
+        ).all()
+        sess_by_batch_subj = {(s.batch_id, s.subject_id): s for s in today_sessions}
+
+        sess_ids = [s.id for s in today_sessions]
+        rec_by_sess_id = (
+            {
+                r.session_id: r
+                for r in AttendanceRecord.query.filter(
+                    AttendanceRecord.student_id == student.id,
+                    AttendanceRecord.session_id.in_(sess_ids)
+                ).all()
+            }
+            if sess_ids else {}
+        )
+
+        for b in enrolled_batches:
+            tt_ver = (
+                TimetableVersion.query.filter_by(batch_id=b.id, is_active=True).first()
+                or TimetableVersion.query.filter_by(batch_id=b.id).first()
+            )
+            if not tt_ver:
+                continue
+
+            slots = Timetable.query.filter_by(
+                version_id=tt_ver.id,
+                day_of_week=today_day
+            ).order_by(Timetable.period_number.asc()).all()
+
+            for slot in slots:
+                time_label = f"{slot.start_time.strftime('%I:%M %p')} - {slot.end_time.strftime('%I:%M %p')}"
+                rec = None
+                if not slot.subject or slot.period_type == 'Free':
+                    status_label = 'Free Period'
+                else:
+                    sess = sess_by_batch_subj.get((b.id, slot.subject_id))
+                    rec = rec_by_sess_id.get(sess.id) if sess else None
+                    if rec:
+                        status_label = rec.status
+                    elif slot.start_time <= now_time <= slot.end_time:
+                        status_label = 'Ongoing (Not Marked)'
+                    elif now_time < slot.start_time:
+                        status_label = 'Upcoming'
+                    else:
+                        status_label = 'Not Marked Yet'
+
+                todays_lectures.append({
+                    'batch': b,
+                    'slot': slot,
+                    'time_label': time_label,
+                    'status_label': status_label,
+                    'record': rec
+                })
+
+        # Any substitute/proxy lectures scheduled or taken today for enrolled batches (not counted in %)
+        today_sub_sessions = SubstituteSession.query.filter(
+            SubstituteSession.batch_id.in_(batch_ids),
+            SubstituteSession.session_date == today_ist
+        ).order_by(SubstituteSession.id.asc()).all()
+        sub_sess_ids = [ss.id for ss in today_sub_sessions]
+        sub_rec_by_sess = (
+            {
+                sr.substitute_session_id: sr
+                for sr in SubstituteRecord.query.filter(
+                    SubstituteRecord.student_id == student.id,
+                    SubstituteRecord.substitute_session_id.in_(sub_sess_ids)
+                ).all()
+            }
+            if sub_sess_ids else {}
+        )
+        for ss in today_sub_sessions:
+            sr = sub_rec_by_sess.get(ss.id)
+            todays_substitutes.append({
+                'sub_session': ss,
+                'status': sr.status if sr else 'Pending Attendance'
+            })
+
     return render_template(
         'students/my_attendance.html',
         student=student,
@@ -477,7 +572,11 @@ def my_attendance():
         monthly_data=monthly_data,
         my_leaves=my_leaves,
         student_corrections=student_corrections,
-        today=date.today()
+        todays_lectures=todays_lectures,
+        todays_substitutes=todays_substitutes,
+        today_ist=today_ist,
+        today_day=today_day,
+        today=today_ist
     )
 
 

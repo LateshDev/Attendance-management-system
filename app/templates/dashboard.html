@@ -20,6 +20,31 @@
     </div>
 </div>
 
+{% if pending_substitutes %}
+<div class="alert alert-warning border-warning shadow-sm rounded-3 mb-4 p-3">
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
+        <div>
+            <h6 class="fw-bold mb-1 text-dark">
+                <i class="bi bi-arrow-left-right text-warning me-2"></i>
+                Pending Substitute Lecture Assignment ({{ pending_substitutes | length }})
+            </h6>
+            <div class="small text-muted">
+                {% for ps in pending_substitutes[:3] %}
+                <div>
+                    &bull; <b>{{ ps.session_date.strftime('%d-%m-%Y') }}</b> &mdash; {{ ps.batch.batch_code }} ({{ ps.period_slot or 'Substitute Slot' }})
+                    {% if ps.absent_teacher %} &bull; Covering for {{ ps.absent_teacher.full_name }}{% endif %}
+                    <a href="{{ url_for('substitute.take', sub_id=ps.id) }}" class="btn btn-sm btn-primary py-0 px-2 ms-2">Mark Attendance</a>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        <a href="{{ url_for('substitute.index') }}" class="btn btn-sm btn-outline-dark fw-semibold text-nowrap">
+            View Substitute Lectures
+        </a>
+    </div>
+</div>
+{% endif %}
+
 <!-- Primary Metric Cards -->
 <div class="row g-3 mb-4">
     <div class="col-6 col-lg-3">

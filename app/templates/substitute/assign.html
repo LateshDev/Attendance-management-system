@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+
+{% block title %}Assign Substitute Teacher{% endblock %}
+{% block page_title %}Assign Substitute Lecture{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h4 class="fw-bold mb-0">Assign Substitute Teacher</h4>
+        <p class="text-muted small mb-0">Assign an available faculty member to cover an absent teacher's lecture. The assigned teacher will mark proxy attendance from their login (excluded from student %).</p>
+    </div>
+    <a href="{{ url_for('substitute.index') }}" class="btn btn-outline-secondary">
+        <i class="bi bi-arrow-left me-1"></i> Back
+    </a>
+</div>
+
+<div class="card border-0 shadow-sm rounded-4">
+    <div class="card-body p-4">
+        <form method="POST" action="{{ url_for('substitute.assign') }}" class="row g-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div class="col-md-6">
+                <label class="form-label fw-semibold small text-muted">Batch *</label>
+                <select name="batch_id" class="form-select" required>
+                    {% for b in batches %}
+                    <option value="{{ b.id }}">{{ b.batch_code }} - {{ b.batch_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label fw-semibold small text-muted">Lecture Date *</label>
+                <input type="date" name="session_date" class="form-control" value="{{ today_str }}" required>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label fw-semibold small text-muted">Period / Time Slot *</label>
+                <select name="period_slot" class="form-select" required>
+                    {% for p in period_slots %}
+                    <option value="{{ p }}">{{ p }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label fw-semibold small text-muted">Scheduled Subject (Optional)</label>
+                <select name="subject_id" class="form-select">
+                    <option value="">-- General / Any Topic --</option>
+                    {% for sub in subjects %}
+                    <option value="{{ sub.id }}">{{ sub.subject_code }} - {{ sub.subject_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label fw-semibold small text-muted">Absent Teacher</label>
+                <select name="absent_teacher_id" class="form-select">
+                    <option value="">-- Select Absent Teacher --</option>
+                    {% for t in faculty_list %}
+                    <option value="{{ t.id }}">{{ t.full_name }}{% if t.initials %} ({{ t.initials }}){% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label fw-semibold small text-muted">Assign Substitute Teacher *</label>
+                <select name="substitute_teacher_id" class="form-select border-primary" required>
+                    <option value="">-- Select Substitute Teacher --</option>
+                    {% for t in faculty_list %}
+                    <option value="{{ t.id }}">{{ t.full_name }}{% if t.initials %} ({{ t.initials }}){% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-12">
+                <label class="form-label fw-semibold small text-muted">Notes / Topic Instruction (Optional)</label>
+                <input type="text" name="topic_notes" class="form-control" placeholder="e.g. Cover Period 2 revision class in place of absent faculty">
+            </div>
+
+            <div class="col-12 d-flex justify-content-between align-items-center pt-3 border-top">
+                <span class="small text-muted">
+                    <i class="bi bi-info-circle-fill text-info me-1"></i>
+                    Substitute lecture attendance will <b>NOT count</b> toward student overall or subject attendance %.
+                </span>
+                <button type="submit" class="btn btn-primary fw-semibold px-4">
+                    <i class="bi bi-person-check-fill me-1"></i> Assign Substitute Teacher
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

@@ -1,5 +1,5 @@
 from datetime import datetime
-from flask import Blueprint, render_template, redirect, url_for, flash, request
+from flask import Blueprint, render_template, redirect, url_for, flash, request, abort
 from flask_login import current_user
 
 from app.models import (
@@ -7,7 +7,7 @@ from app.models import (
     LeaveRequest, SubstituteSession, SubstituteRecord
 )
 from app.routes.attendance import get_ist_now
-from app.utils.decorators import hod_or_admin_required
+from app.utils.decorators import hod_or_admin_required, teacher_or_admin_required
 from app.utils.audit import log_action
 
 substitute_bp = Blueprint('substitute', __name__)
@@ -22,16 +22,31 @@ PERIOD_SLOTS = [
 ]
 
 
+def _can_access_substitute(sub_sess, user):
+    """Allow HOD/Admin full access, or only the specific assigned substitute teacher."""
+    if user.is_admin or user.is_hod:
+        return True
+    if user.is_teacher and sub_sess.substitute_teacher_id == user.id:
+        return True
+    return False
+
+
 @substitute_bp.route('/')
-@hod_or_admin_required
+@teacher_or_admin_required
 def index():
-    """List all substitute/proxy lecture sessions (excluded from student attendance %)."""
+    """
+    List substitute/proxy lecture sessions (excluded from student attendance %).
+    HOD & Admin see all assignments; teachers see only sessions assigned to them.
+    """
     batch_filter = request.args.get('batch_id', type=int)
     start_date_str = request.args.get('start_date', '').strip()
     end_date_str = request.args.get('end_date', '').strip()
     page = request.args.get('page', 1, type=int)
 
     query = SubstituteSession.query
+    if current_user.is_teacher and not (current_user.is_admin or current_user.is_hod):
+        query = query.filter(SubstituteSession.substitute_teacher_id == current_user.id)
+
     if batch_filter:
         query = query.filter_by(batch_id=batch_filter)
 
@@ -67,10 +82,156 @@ def index():
     )
 
 
+@substitute_bp.route('/assign', methods=['GET', 'POST'])
+@hod_or_admin_required
+def assign():
+    """Allow HOD or Admin to assign a substitute teacher (who will mark attendance themselves)."""
+    today_str = get_ist_now().date().strftime('%Y-%m-%d')
+    batches = Batch.query.filter_by(status='Active').order_by(Batch.batch_name).all()
+    subjects = Subject.query.filter_by(status='Active').order_by(Subject.subject_name).all()
+    faculty_list = (
+        User.query.join(Role)
+        .filter(Role.name.in_(['TEACHER', 'HOD']), User.is_active == True)
+        .order_by(User.full_name)
+        .all()
+    )
+
+    if request.method == 'POST':
+        batch_id = request.form.get('batch_id', type=int)
+        session_date_str = request.form.get('session_date', today_str).strip()
+        period_slot = request.form.get('period_slot', '').strip() or None
+        subject_id = request.form.get('subject_id', type=int) or None
+        absent_teacher_id = request.form.get('absent_teacher_id', type=int) or None
+        substitute_teacher_id = request.form.get('substitute_teacher_id', type=int) or None
+        topic_notes = request.form.get('topic_notes', '').strip() or None
+
+        if not batch_id or not substitute_teacher_id:
+            flash('Please select a Batch and a Substitute Teacher to assign.', 'warning')
+            return redirect(url_for('substitute.assign'))
+
+        try:
+            session_date = datetime.strptime(session_date_str, '%Y-%m-%d').date()
+        except ValueError:
+            flash('Invalid date provided.', 'danger')
+            return redirect(url_for('substitute.assign'))
+
+        batch = Batch.query.get_or_404(batch_id)
+        sub_teacher = User.query.get_or_404(substitute_teacher_id)
+
+        sub_sess = SubstituteSession(
+            batch_id=batch.id,
+            subject_id=subject_id,
+            session_date=session_date,
+            period_slot=period_slot,
+            absent_teacher_id=absent_teacher_id,
+            substitute_teacher_id=sub_teacher.id,
+            marked_by_id=current_user.id,
+            topic_notes=topic_notes
+        )
+        db.session.add(sub_sess)
+        db.session.commit()
+
+        log_action(
+            'ASSIGN_SUBSTITUTE_LECTURE',
+            'SUBSTITUTE',
+            sub_sess.id,
+            None,
+            f"Assigned {sub_teacher.full_name} as substitute for {batch.batch_code} on {session_date_str} ({period_slot})"
+        )
+        flash(
+            f"Substitute lecture assigned to {sub_teacher.full_name} for {session_date.strftime('%d-%m-%Y')} ({period_slot or 'Slot'}). "
+            "They can now log in and mark proxy attendance (excluded from student %).",
+            'success'
+        )
+        return redirect(url_for('substitute.index'))
+
+    return render_template(
+        'substitute/assign.html',
+        batches=batches,
+        subjects=subjects,
+        faculty_list=faculty_list,
+        period_slots=PERIOD_SLOTS,
+        today_str=today_str
+    )
+
+
+@substitute_bp.route('/<int:sub_id>/take', methods=['GET', 'POST'])
+@teacher_or_admin_required
+def take(sub_id):
+    """Allow the assigned Substitute Teacher (or HOD/Admin) to mark attendance for an assigned lecture."""
+    sub_sess = SubstituteSession.query.get_or_404(sub_id)
+    if not _can_access_substitute(sub_sess, current_user):
+        flash('Access Denied: Only the assigned substitute teacher, HOD, or Admin can mark this lecture.', 'danger')
+        abort(403)
+
+    if sub_sess.is_marked:
+        flash('Attendance has already been marked for this substitute lecture. You can edit it below.', 'info')
+        return redirect(url_for('substitute.edit', sub_id=sub_sess.id))
+
+    students_data = []
+    for st in sub_sess.batch.get_enrolled_students():
+        is_leave = LeaveRequest.is_student_on_approved_leave(st.id, sub_sess.session_date)
+        students_data.append({
+            'student': st,
+            'is_approved_leave': is_leave
+        })
+
+    if request.method == 'POST':
+        if not students_data:
+            flash('No active students enrolled in this batch.', 'warning')
+            return redirect(url_for('substitute.index'))
+
+        notes = request.form.get('topic_notes', '').strip()
+        if notes:
+            sub_sess.topic_notes = notes
+        sub_sess.marked_by_id = current_user.id
+
+        present_count = 0
+        absent_count = 0
+        leave_count = 0
+
+        for item in students_data:
+            st = item['student']
+            status_val = request.form.get(f"status_{st.id}", 'Present')
+            if status_val not in ['Present', 'Absent', 'Leave']:
+                status_val = 'Present'
+
+            db.session.add(SubstituteRecord(
+                substitute_session_id=sub_sess.id,
+                student_id=st.id,
+                status=status_val,
+                remarks=request.form.get(f"remarks_{st.id}", '').strip() or None
+            ))
+
+            if status_val == 'Present':
+                present_count += 1
+            elif status_val == 'Absent':
+                absent_count += 1
+            else:
+                leave_count += 1
+
+        db.session.commit()
+        log_action(
+            'MARK_SUBSTITUTE_LECTURE',
+            'SUBSTITUTE',
+            sub_sess.id,
+            None,
+            f"Marked substitute lecture #{sub_sess.id} by {current_user.full_name}: {present_count} P, {absent_count} A, {leave_count} L"
+        )
+        flash(
+            f"Substitute attendance marked ({present_count} Present, {absent_count} Absent, {leave_count} Leave). "
+            "Note: Excluded from student attendance percentages.",
+            'success'
+        )
+        return redirect(url_for('substitute.view', sub_id=sub_sess.id))
+
+    return render_template('substitute/take.html', sub_session=sub_sess, students_data=students_data)
+
+
 @substitute_bp.route('/mark', methods=['GET', 'POST'])
 @hod_or_admin_required
 def mark():
-    """Allow HOD or Admin to record a substitute lecture's attendance (excluded from student %)."""
+    """Allow HOD or Admin to record & mark a substitute lecture directly (excluded from student %)."""
     today_str = get_ist_now().date().strftime('%Y-%m-%d')
     selected_batch_id = request.args.get('batch_id', type=int) or request.form.get('batch_id', type=int)
     selected_date_str = request.args.get('session_date', today_str) or request.form.get('session_date', today_str)
@@ -187,10 +348,17 @@ def mark():
 
 
 @substitute_bp.route('/<int:sub_id>')
-@hod_or_admin_required
+@teacher_or_admin_required
 def view(sub_id):
     """View details of a substitute/proxy lecture session."""
     sub_sess = SubstituteSession.query.get_or_404(sub_id)
+    if not _can_access_substitute(sub_sess, current_user):
+        flash('Access Denied: You are not assigned to this substitute lecture.', 'danger')
+        abort(403)
+
+    if not sub_sess.is_marked:
+        return redirect(url_for('substitute.take', sub_id=sub_sess.id))
+
     records = (
         SubstituteRecord.query.filter_by(substitute_session_id=sub_sess.id)
         .join(Student)
@@ -201,10 +369,17 @@ def view(sub_id):
 
 
 @substitute_bp.route('/<int:sub_id>/edit', methods=['GET', 'POST'])
-@hod_or_admin_required
+@teacher_or_admin_required
 def edit(sub_id):
-    """Allow HOD or Admin to edit a substitute lecture session and its attendance records."""
+    """Allow assigned substitute teacher (for attendance) or HOD/Admin to edit a substitute session."""
     sub_sess = SubstituteSession.query.get_or_404(sub_id)
+    if not _can_access_substitute(sub_sess, current_user):
+        flash('Access Denied: You are not authorized to edit this substitute lecture.', 'danger')
+        abort(403)
+
+    if not sub_sess.is_marked:
+        return redirect(url_for('substitute.take', sub_id=sub_sess.id))
+
     records = (
         SubstituteRecord.query.filter_by(substitute_session_id=sub_sess.id)
         .join(Student)
@@ -220,10 +395,11 @@ def edit(sub_id):
     )
 
     if request.method == 'POST':
-        sub_sess.subject_id = request.form.get('subject_id', type=int) or None
-        sub_sess.period_slot = request.form.get('period_slot', '').strip() or None
-        sub_sess.absent_teacher_id = request.form.get('absent_teacher_id', type=int) or None
-        sub_sess.substitute_teacher_id = request.form.get('substitute_teacher_id', type=int) or None
+        if current_user.is_admin or current_user.is_hod:
+            sub_sess.subject_id = request.form.get('subject_id', type=int) or None
+            sub_sess.period_slot = request.form.get('period_slot', '').strip() or None
+            sub_sess.absent_teacher_id = request.form.get('absent_teacher_id', type=int) or None
+            sub_sess.substitute_teacher_id = request.form.get('substitute_teacher_id', type=int) or None
         sub_sess.topic_notes = request.form.get('topic_notes', '').strip() or None
         sub_sess.updated_at = datetime.utcnow()
 
